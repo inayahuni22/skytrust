@@ -4,19 +4,40 @@ Personal cybersecurity portfolio project by Inayah (final-year CS Cybersecurity,
 
 ## What it is
 An advisory trust-checking dashboard for airspace traffic. It ingests position reports
-(real aircraft from OpenSky over Dubai + simulated drones), checks whether each report is
+(real aircraft over Dubai + simulated drones), checks whether each report is
 believable, and labels each aircraft Trusted / Unknown / Suspicious with reasons.
 It never controls anything. Not affiliated with any aviation authority.
 
+## Data sources
+1. Live ADS-B: a free ADS-B API with better Dubai coverage (adsb.lol, 500 requests/day
+   without a key) is the main source; OpenSky is a second source.
+   Dubai box: lat 24.7-25.5, lon 54.8-55.8.
+2. Labelled attack datasets: the "ADS-B Message Injection Attacks Dataset" (Mendeley,
+   DOI 10.17632/6fhw732ccz.1) and UAV GPS spoofing datasets.
+3. Simulated drone feed plus our own attack injector.
+
 ## Components
-1. Data feed (Python): OpenSky collector + drone simulator.
-2. Check engine (Python): impossible speed/jump, stale or replayed timestamps,
-   duplicate IDs in two places, off filed route, disagreement with an independent
-   source (simulated telecom/Remote ID feed). Missing evidence = Unknown, not Suspicious.
+1. Data feed (Python): ADS-B + OpenSky collectors, drone simulator.
+2. Detection, two layers:
+   a. Explainable rule checks: impossible speed/jump, stale or replayed timestamps,
+      duplicate IDs in two places, off filed route, disagreement with an independent
+      source (simulated telecom/Remote ID feed). Missing evidence = Unknown, not Suspicious.
+   b. ML anomaly model as a second opinion.
 3. Attack injector: spoofed position, cloned ID, replayed message.
 4. Evaluation: detection rate, false alarms, detection delay per attack type.
+   Compare rules only, ML only, and both combined.
 5. API (FastAPI) serving statuses and alerts.
 6. Dashboard (Lovable or React): live map, alerts, attack lab, results.
+
+## Planned layout
+- scripts/            data collectors and one-off tools
+- skytrust/checks/    rule-based checks
+- skytrust/ml/        ML anomaly model
+- skytrust/sim/       drone simulator + attack injector
+- skytrust/api/       FastAPI app
+- evaluation/         evaluation scripts and results
+- dashboard/          frontend
+- data/               collected/downloaded data (gitignored)
 
 ## Build order
 Week 1 data -> Week 2 check engine -> Week 3 attacks + evaluation ->
@@ -24,6 +45,8 @@ Week 4 API + dashboard -> Week 5 deploy, README, demo video.
 
 ## Environment
 Windows, PowerShell, VS Code, Python venv in .venv.
+Project lives at C:\Users\inaya\Projects\skytrust.
+Smart App Control blocks pip.exe: always use `python -m pip`, never `pip`.
 
 ## Working rules
 - I need to understand and explain the check engine in interviews: before writing each
