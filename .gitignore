@@ -1,0 +1,12 @@
+# Python virtual environment
+.venv/
+
+# Collected / generated data (can be large; regenerate with scripts)
+data/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Secrets (OpenSky API credentials etc.)
+.env
