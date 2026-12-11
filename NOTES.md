@@ -178,3 +178,55 @@ rows and the honest simulator only confirm them.
 - Stale velocity: a re-sent identical value is not new evidence; when it
   changes we measure from when the old value was *first* seen (gentlest
   possible rate). A stale suspicious value keeps its verdict while re-sent.
+
+## Kinematic-consistency check (reported vs implied motion) (2026-12-11)
+
+Script: `evaluation/validate_kinematics.py`. 30 s window for aircraft (>= 3
+positions, >= 18 s span), 8 s for drones; turning = reported headings spread
+> 10 deg (then heading not compared, speed only flagged if implied too high);
+2 mismatching windows in a row before SUSPICIOUS.
+
+**On the ground is excluded.** First derivation attempt gave nonsense (p99.9
+relative speed error 100%, heading error 175 deg). Cause, from legit rows only:
+all 9 legit aircraft with persistent mismatches were `on_ground=True`, with the
+velocity field frozen at the last airborne value (e.g. exactly 48.374152 m/s for
+minutes while taxiing at LaGuardia). Ground reports now return UNKNOWN.
+
+**Split-half tolerances** (legit aircraft split by ID, seed 7; tolerance =
+p99.9 x 1.5 measured on half A, rounded up):
+
+| | measured p99.9 (half A) | tolerance in code |
+|---|---|---|
+| aircraft speed, slow windows (< 50 m/s) | 3.03 m/s | 5 m/s |
+| aircraft speed, relative | 5.7% | 9% |
+| aircraft heading (straight, >= 50 m/s) | 3.2 deg | 5 deg |
+| drone speed, relative (sim half A) | 21% | 32% |
+| drone heading (sim half A) | 9.0 deg | 14 deg |
+
+Drone speed tolerance is loose because the window averages over speed-up and
+braking phases; the sim has no windows under 3 m/s, so the drone 2 m/s floor
+is the physics default, not measured.
+
+**False alarms: 0** on legit half B (127 aircraft, never used to derive), 0 on
+half A, 0 on sim half B.
+
+**Attacks, per event, tolerances unchanged:**
+- Path modification: **6 of 60 (10%)**, all at the onset jump, all already
+  caught by the movement check. Adds nothing new on this dataset, as expected.
+- Velocity drift: **51 of 117 (44%)**, higher than the "near zero" predicted.
+  47 of the 51 are flagged within 40 s of the start: the window mixes real and
+  fake reports, and the reported speed jumps before the positions catch up.
+  So it catches the *transition*, not the self-consistent middle of the attack.
+  Only 4 are later (50-240 s).
+- In the mixed stream, 150 legit rows are flagged, all on attacked aircraft
+  (the transition back when an attack ends).
+
+**Three checks together, per event:**
+
+| | events | movement | dynamics | kinematics | kinematics-only | any |
+|---|---|---|---|---|---|---|
+| path modification | 60 | 9 | 11 | 6 | 0 | **13 (22%)** |
+| velocity drift | 117 | 3 | 69 | 51 | 7 | **77 (66%)** |
+
+All three checks catch attack *boundaries* (onset and end), not the smooth
+middle. 47 of 60 path modifications remain undetected by any rule so far.
