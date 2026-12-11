@@ -12,6 +12,9 @@ It never controls anything. Not affiliated with any aviation authority.
 1. Live ADS-B: a free ADS-B API with better Dubai coverage (adsb.lol, 500 requests/day
    without a key) is the main source; OpenSky is a second source.
    Dubai box: lat 24.7-25.5, lon 54.8-55.8.
+   Known limitation: live coverage over Dubai is thin on every free network
+   (OpenSky 1-7 aircraft, adsb.lol 4-5 per poll). We stopped searching for a better
+   feed; the labelled datasets and simulator carry the evaluation.
 2. Labelled attack datasets: the "ADS-B Message Injection Attacks Dataset" (Mendeley,
    DOI 10.17632/6fhw732ccz.1) and UAV GPS spoofing datasets.
 3. Simulated drone feed plus our own attack injector.
