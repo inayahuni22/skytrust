@@ -1,0 +1,276 @@
+"""
+Simple, honest drone traffic simulator for Dubai.
+
+Each drone flies repeated missions of one type from an inland hub:
+  - delivery:   hub -> customer (1-4 km away) -> hub
+  - inspection: hub -> structure, circle it a few times, -> hub
+  - survey:     hub -> "lawnmower" back-and-forth lines over a rectangle -> hub
+
+Drones fly straight lines between waypoints at a constant cruise speed and
+altitude (chosen per drone), and report a position every 2 seconds. Small GPS
+noise is added to the *reported* position only; the true track stays clean.
+
+No attacks here: this is the "honest" baseline traffic.
+
+Main entry point: simulate(n_drones, duration_s, start_time, seed)
+  -> (reports, routes) as two lists of dicts.
+"""
+
+import math
+import random
+
+# --- Settings -----------------------------------------------------------------
+
+REPORT_INTERVAL_S = 2.0         # seconds between position reports
+SPEED_RANGE = (5.0, 20.0)       # cruise ground speed, m/s
+ALT_RANGE = (30.0, 120.0)       # cruise altitude above ground, m
+
+GPS_NOISE_H_M = 2.0             # std dev of horizontal GPS error, metres
+GPS_NOISE_V_M = 3.0             # std dev of vertical GPS error, metres
+SPEED_NOISE_MS = 0.3            # std dev of reported speed error, m/s
+HEADING_NOISE_DEG = 2.0         # std dev of reported heading error, degrees
+
+PATTERNS = ["delivery", "inspection", "survey"]
+
+# Inland launch hubs (lat, lon), away from the airports
+HUBS = {
+    "Al Quoz":               (25.135, 55.230),
+    "Al Barsha South":       (25.060, 55.220),
+    "Silicon Oasis":         (25.120, 55.385),
+    "Business Bay":          (25.185, 55.270),
+    "Dubai Investments Park": (24.985, 55.170),
+}
+
+# Airports are no-fly zones: no waypoint may be within NO_FLY_RADIUS_M of these
+AIRPORTS = {
+    "DXB": (25.2532, 55.3657),
+    "DWC": (24.8960, 55.1610),
+}
+NO_FLY_RADIUS_M = 5000
+
+# Same columns as scripts/collect_opensky.py and collect_adsb.py, plus extras.
+# Fields that don't apply to a simulated drone are left empty (None).
+REPORT_COLUMNS = [
+    "poll_time", "api_time", "icao24", "callsign", "origin_country",
+    "time_position", "last_contact", "longitude", "latitude",
+    "baro_altitude",    # empty: drones report GPS height, not barometric
+    "on_ground", "velocity", "true_track", "vertical_rate", "sensors",
+    "geo_altitude",     # metres above ground (Dubai is ~sea level)
+    "squawk", "spi", "position_source",
+    # --- extras ---
+    "source",           # always "sim_drone"
+    "route_id",         # which filed route this drone is flying (see routes)
+    "pattern",          # delivery / inspection / survey
+]
+
+ROUTE_COLUMNS = ["icao24", "callsign", "route_id", "pattern", "seq", "latitude", "longitude", "altitude"]
+
+
+# --- Geometry -----------------------------------------------------------------
+# Over a few tens of km the Earth is flat enough: convert lat/lon to metres
+# east/north of a reference point and back.
+
+M_PER_DEG_LAT = 111_320.0
+
+
+def m_per_deg_lon(lat):
+    return M_PER_DEG_LAT * math.cos(math.radians(lat))
+
+
+def offset(lat, lon, east_m, north_m):
+    """Return the (lat, lon) that is east_m / north_m metres away from (lat, lon)."""
+    return lat + north_m / M_PER_DEG_LAT, lon + east_m / m_per_deg_lon(lat)
+
+
+def to_xy(lat, lon, ref_lat, ref_lon):
+    """Metres east/north of the reference point."""
+    return (lon - ref_lon) * m_per_deg_lon(ref_lat), (lat - ref_lat) * M_PER_DEG_LAT
+
+
+def distance_m(a, b):
+    """Approximate distance in metres between two (lat, lon) points."""
+    x, y = to_xy(b[0], b[1], a[0], a[1])
+    return math.hypot(x, y)
+
+
+def bearing_deg(a, b):
+    """Compass bearing (0 = north, 90 = east) from point a to point b."""
+    x, y = to_xy(b[0], b[1], a[0], a[1])
+    return math.degrees(math.atan2(x, y)) % 360
+
+
+def in_no_fly_zone(point):
+    return any(distance_m(point, ap) < NO_FLY_RADIUS_M for ap in AIRPORTS.values())
+
+
+def random_point_near(rng, center, min_m, max_m):
+    """A random point min_m..max_m metres from center, outside no-fly zones."""
+    while True:
+        dist = rng.uniform(min_m, max_m)
+        ang = rng.uniform(0, 2 * math.pi)
+        p = offset(center[0], center[1], dist * math.sin(ang), dist * math.cos(ang))
+        if not in_no_fly_zone(p):
+            return p
+
+
+# --- Mission patterns ---------------------------------------------------------
+# Each function returns a list of (lat, lon) waypoints that starts and ends at the hub.
+
+def delivery_route(rng, hub):
+    """Straight out to a customer and straight back."""
+    customer = random_point_near(rng, hub, 1000, 4000)
+    return [hub, customer, hub]
+
+
+def inspection_route(rng, hub):
+    """Fly to a structure, orbit it 2-4 times, fly home."""
+    target = random_point_near(rng, hub, 500, 2000)
+    radius = rng.uniform(60, 150)
+    laps = rng.randint(2, 4)
+    points_per_lap = 12                       # 12 points = one every 30 degrees
+    start_angle = bearing_deg(target, hub)    # start on the side facing the hub
+    orbit = []
+    for i in range(laps * points_per_lap + 1):
+        ang = math.radians(start_angle + i * 360 / points_per_lap)
+        orbit.append(offset(target[0], target[1], radius * math.sin(ang), radius * math.cos(ang)))
+    return [hub] + orbit + [hub]
+
+
+def survey_route(rng, hub):
+    """Lawnmower pattern: parallel lines across a rectangle, alternating direction."""
+    corner = random_point_near(rng, hub, 500, 2500)
+    width = rng.uniform(400, 800)     # length of each line, metres
+    height = rng.uniform(400, 800)    # total distance covered across lines
+    spacing = 80                      # gap between lines (camera footprint)
+    route = [hub]
+    n_lines = int(height // spacing) + 1
+    for i in range(n_lines):
+        north = i * spacing
+        xs = (0, width) if i % 2 == 0 else (width, 0)
+        for east in xs:
+            route.append(offset(corner[0], corner[1], east, north))
+    route.append(hub)
+    return route
+
+
+ROUTE_BUILDERS = {
+    "delivery": delivery_route,
+    "inspection": inspection_route,
+    "survey": survey_route,
+}
+
+
+# --- Drone --------------------------------------------------------------------
+
+class Drone:
+    """One drone: its fixed settings, its current mission, and where it is now."""
+
+    def __init__(self, number, rng):
+        self.rng = rng
+        self.icao24 = f"~d{number:05d}"      # '~' = non-ICAO address, can't clash with real aircraft
+        self.callsign = f"DRN{number:03d}"
+        self.pattern = rng.choice(PATTERNS)
+        self.hub = HUBS[rng.choice(list(HUBS))]
+        self.speed = rng.uniform(*SPEED_RANGE)
+        self.altitude = rng.uniform(*ALT_RANGE)
+        self.mission_count = 0
+        self.routes = []                     # all filed routes (for routes.csv)
+        self.position = self.hub
+        self._new_mission()
+
+    def _new_mission(self):
+        """File a new route of this drone's pattern and start flying it."""
+        self.mission_count += 1
+        self.route_id = f"{self.callsign}-R{self.mission_count:02d}"
+        self.waypoints = ROUTE_BUILDERS[self.pattern](self.rng, self.hub)
+        self.next_wp = 1                     # index of the waypoint we're flying towards
+        self.position = self.waypoints[0]
+        self.heading = bearing_deg(self.waypoints[0], self.waypoints[1])
+        for seq, (lat, lon) in enumerate(self.waypoints):
+            self.routes.append({
+                "icao24": self.icao24, "callsign": self.callsign,
+                "route_id": self.route_id, "pattern": self.pattern, "seq": seq,
+                "latitude": round(lat, 6), "longitude": round(lon, 6),
+                "altitude": round(self.altitude, 1),
+            })
+
+    def advance(self, dt):
+        """Move along the route for dt seconds (may pass several waypoints)."""
+        remaining = self.speed * dt          # metres to travel this step
+        while remaining > 0:
+            target = self.waypoints[self.next_wp]
+            gap = distance_m(self.position, target)
+            if gap > remaining:
+                # Move part of the way towards the target
+                frac = remaining / gap
+                self.heading = bearing_deg(self.position, target)
+                self.position = (
+                    self.position[0] + (target[0] - self.position[0]) * frac,
+                    self.position[1] + (target[1] - self.position[1]) * frac,
+                )
+                remaining = 0
+            else:
+                # Reach the waypoint and carry on with the leftover distance
+                self.position = target
+                remaining -= gap
+                self.next_wp += 1
+                if self.next_wp >= len(self.waypoints):
+                    self._new_mission()      # back at hub: start the next mission
+
+    def report(self, t):
+        """Build one position report at unix time t, with GPS noise added."""
+        rng = self.rng
+        lat, lon = offset(self.position[0], self.position[1],
+                          rng.gauss(0, GPS_NOISE_H_M), rng.gauss(0, GPS_NOISE_H_M))
+        t = round(t, 1)
+        return {
+            "poll_time": t,
+            "api_time": t,
+            "icao24": self.icao24,
+            "callsign": self.callsign,
+            "origin_country": None,
+            "time_position": t,
+            "last_contact": t,
+            "longitude": round(lon, 6),
+            "latitude": round(lat, 6),
+            "baro_altitude": None,
+            "on_ground": False,
+            "velocity": round(max(0.0, self.speed + rng.gauss(0, SPEED_NOISE_MS)), 2),
+            "true_track": round((self.heading + rng.gauss(0, HEADING_NOISE_DEG)) % 360, 1),
+            "vertical_rate": 0.0,            # constant cruise altitude
+            "sensors": None,
+            "geo_altitude": round(self.altitude + rng.gauss(0, GPS_NOISE_V_M), 1),
+            "squawk": None,
+            "spi": False,
+            "position_source": "sim_gnss",
+            "source": "sim_drone",
+            "route_id": self.route_id,
+            "pattern": self.pattern,
+        }
+
+
+# --- Simulation ---------------------------------------------------------------
+
+def simulate(n_drones=10, duration_s=20 * 60, start_time=0.0, seed=42):
+    """Run the simulation.
+
+    Returns (reports, routes):
+      reports: list of position-report dicts (REPORT_COLUMNS), sorted by time
+      routes:  list of filed-route waypoint dicts (ROUTE_COLUMNS)
+    """
+    rng = random.Random(seed)                # same seed -> same traffic
+    reports = []
+    drones = [Drone(i + 1, rng) for i in range(n_drones)]
+
+    for drone in drones:
+        # Random start offset so drones don't all report at the same instant
+        t = rng.uniform(0, REPORT_INTERVAL_S)
+        drone.advance(t)
+        while t < duration_s:
+            reports.append(drone.report(start_time + t))
+            drone.advance(REPORT_INTERVAL_S)
+            t += REPORT_INTERVAL_S
+
+    reports.sort(key=lambda r: r["time_position"])
+    routes = [wp for d in drones for wp in d.routes]
+    return reports, routes
