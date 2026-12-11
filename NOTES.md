@@ -36,6 +36,15 @@ still flying at full speed.
   (seen: 21.6-121 m, 4.5-18.1 m/s) because of noise. Checks must not treat that
   as a violation.
 
+**Update (simulator v2):** the first simulator turned *instantly* at waypoints
+(a 90 deg corner at 20 m/s = ~14 m/s2), which no multirotor can do and which any
+realistic acceleration check would flag. Drones now accelerate at 2.5 m/s2, stop
+at corners sharper than 60 deg and slow for gentle ones. Re-measured (seed 42):
+implied-reported std 1.59 m/s, faster max 6.67 m/s, slower max 6.09 m/s (turns no
+longer produce big drops because drones slow down first). Reported speed change
+max 3.0 m/s2; velocity-vector change max 4.76 m/s2. Movement check on the new
+output: 0 suspicious.
+
 ## Movement check: sticky suspicious verdict (trade-off)
 
 After a jump, the jumped-to position becomes the reference for the next
@@ -62,6 +71,21 @@ Costs:
 60 s is a judgement call: long enough to be noticed on the dashboard, short
 enough that a recovered aircraft isn't flagged for long.
 
+**Planned improvement (not built yet): work out which side of the jump is real.**
+Remember the track from before the jump (last position, speed, heading). When a
+second jump happens inside the sticky window, check whether the new position
+continues the pre-jump track, i.e. it lies roughly where the aircraft would be
+if it had kept flying as before the first jump. If it does, the return jump
+is the real aircraft reappearing:
+- clear the sticky flag for the current (real) position, and
+- re-label the segment between the two jumps as the anomaly ("positions from
+  T1 to T2 were off the real track"), not the real aircraft after T2.
+This would remove most of the 199 false flags on legit rows after velocity-drift
+attacks, and gives a better story on the dashboard: *the jumped segment* was
+fake, not the aircraft. Open questions: how far ahead to extrapolate (the
+longer the fake segment, the less certain), and what to do if the aircraft
+turned during the fake segment.
+
 ## Movement check validation on the Mendeley dataset (2026-12-11)
 
 Script: `evaluation/validate_movement.py`. Aircraft thresholds: 350 m/s + 300 m.
@@ -84,3 +108,73 @@ positive time gap.
   ~1,065 m/s). Realistic ghosts with smooth tracks would pass this check.
 - Label 3 (velocity drift): 14 of 2,789 flagged; mostly caught when the real
   track resumes (see sticky trade-off above).
+
+## The Mendeley attacks are self-consistent (2026-12-11)
+
+**How attack labels are used:** attack rows (labels 1-3) were looked at only to
+judge whether a planned check *can* work at all (feasibility). They were never
+used to set or tune a threshold. Thresholds come from physics, legit rows
+(label 0), our own collector data and the honest simulator.
+
+Feasibility probe: for consecutive rows of the same aircraft and label, compare
+the reported velocity/heading with the speed and direction implied by the
+positions.
+
+| per pair | legit | path mod (1) | velocity drift (3) |
+|---|---|---|---|
+| heading vs direction of movement, median | 0.3 deg | **0.0 deg** | **0.0 deg** |
+| same, 99th percentile | 122 deg | **0.0 deg** | **0.0 deg** |
+| reported vs implied speed, median | 2.3 m/s | 2.2 m/s | 0.4 m/s |
+
+The dataset's generator builds the fake positions *from* the fake velocity and
+heading, so attack rows agree with themselves perfectly; they are *more*
+consistent than real traffic. Consequences:
+- **A kinematic-consistency check (reported vs implied motion) will catch almost
+  none of labels 1 and 3 on this dataset.** It is still worth building for
+  real-world position-only spoofing (ADS-B sends position and velocity in
+  separate message types) and for our own injector, but its score here will be
+  near zero, and that is a finding, not a bug.
+- **Velocity drift shows up instead as impossible dynamics**: e.g. reported speed
+  141 -> 283 m/s in 10 s (14 m/s2) at 1,900 m altitude, where the fastest legit
+  change is 3.5 m/s2. Hence the separate dynamics check.
+- **Path modification looks like legit** in acceleration and turn rate too, so
+  outside the jump at onset (9 of 60 aircraft) only the route and
+  independent-source checks can catch it.
+
+### ML shortcut risk
+
+"Exactly 0.0 deg heading error" is an artifact of how the dataset was made. An
+ML model given consistency features (implied-vs-reported error) will learn
+"too perfect = attack". That scores well on this dataset and fails on real
+traffic, where an attacker's messages carry noise like everyone else's.
+Mitigations: report ML results with and without consistency features; also
+test on attacks from our own injector (which adds realistic noise); treat a
+suspiciously high ML score on this dataset as a warning, not a win.
+
+## Dynamics check (impossible speed/heading changes) (2026-12-11)
+
+Script: `evaluation/validate_dynamics.py`. Thresholds set from physics; legit
+rows and the honest simulator only confirm them.
+
+| profile | limit | allowance | honest data max | honest p99.9 |
+|---|---|---|---|---|
+| aircraft speed change | 5 m/s2 | 2 m/s | 2.72 m/s2 (legit) | 2.05 |
+| aircraft turn rate (>= 50 m/s) | 6 deg/s | 3 deg | 4.83 deg/s (legit) | 4.33 |
+| drone velocity-vector change | 6 m/s2 | 2 m/s | 4.76 m/s2 (sim v2) | 4.49 |
+
+- **False alarms: 0** on 11,158 legit rows and on 6,000 honest-sim rows.
+- **Velocity drift (label 3), per event** (one event = one consecutive run of
+  label-3 rows on one aircraft): **69 of 117 events caught (59%)**, 68 of them on
+  the first attack row (delay 0 s), 1 after 10 s.
+- Missed 48 events. First attack row: 23 had a physically possible change
+  (gentle drift onset, which this check cannot see), 11 had no speed/heading,
+  5 had a non-increasing time, 1 had a 239 s gap.
+- In the mixed stream, 65 legit rows are flagged = **17 events**, all the real
+  speed returning when a drift ends (e.g. fake 148 m/s -> real 74 m/s), plus
+  stale re-sends of that same report. As with the movement check, the check
+  can't tell which side of the change is real.
+- 3,440 legit rows are unknown: 2,452 have no speed/heading, 695 are the first
+  report or stale repeats of it, the rest are gaps > 60 s.
+- Stale velocity: a re-sent identical value is not new evidence; when it
+  changes we measure from when the old value was *first* seen (gentlest
+  possible rate). A stale suspicious value keeps its verdict while re-sent.

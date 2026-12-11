@@ -27,6 +27,7 @@ Thresholds (see NOTES.md for where they come from):
 import math
 
 from skytrust.checks.result import CheckResult, Verdict
+from skytrust.checks.util import is_missing, vehicle_class
 
 CHECK_NAME = "movement"
 
@@ -50,21 +51,6 @@ def haversine_m(lat1, lon1, lat2, lon2):
     dl = math.radians(lon2 - lon1)
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return 2 * EARTH_RADIUS_M * math.asin(math.sqrt(a))
-
-
-def is_missing(value):
-    """True for None, NaN or empty strings (pandas gives NaN for empty cells)."""
-    if value is None or value == "":
-        return True
-    try:
-        return math.isnan(float(value))
-    except (TypeError, ValueError):
-        return True
-
-
-def vehicle_class(report):
-    """Which thresholds to use. Simulated drones by source; everything else is an aircraft."""
-    return "drone" if report.get("source") == "sim_drone" else "aircraft"
 
 
 # --- The check ----------------------------------------------------------------

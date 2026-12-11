@@ -6,8 +6,10 @@ Each drone flies repeated missions of one type from an inland hub:
   - inspection: hub -> structure, circle it a few times, -> hub
   - survey:     hub -> "lawnmower" back-and-forth lines over a rectangle -> hub
 
-Drones fly straight lines between waypoints at a constant cruise speed and
-altitude (chosen per drone), and report a position every 2 seconds. Small GPS
+Drones fly straight lines between waypoints at a cruise speed and altitude
+chosen per drone. They accelerate gently (2.5 m/s2), stop at sharp corners and
+slow down for gentle ones, like real multirotors on waypoint missions. Each
+drone reports a position every 2 seconds. Small GPS
 noise is added to the *reported* position only; the true track stays clean.
 
 No attacks here: this is the "honest" baseline traffic.
@@ -29,6 +31,14 @@ GPS_NOISE_H_M = 2.0             # std dev of horizontal GPS error, metres
 GPS_NOISE_V_M = 3.0             # std dev of vertical GPS error, metres
 SPEED_NOISE_MS = 0.3            # std dev of reported speed error, m/s
 HEADING_NOISE_DEG = 2.0         # std dev of reported heading error, degrees
+
+# Speed changes and corners. Real multirotors can't change velocity instantly:
+# they accelerate gently, stop at sharp corners (as waypoint missions do) and
+# slow down for gentle ones.
+ACCEL_MS2 = 2.5                 # how fast drones speed up / slow down, m/s2
+SHARP_TURN_DEG = 60             # corners sharper than this: stop at the waypoint
+MIN_SPEED_MS = 0.3              # keep creeping so a stopping drone always arrives
+SUB_STEP_S = 0.1                # small time steps for smooth motion
 
 PATTERNS = ["delivery", "inspection", "survey"]
 
@@ -171,7 +181,8 @@ class Drone:
         self.callsign = f"DRN{number:03d}"
         self.pattern = rng.choice(PATTERNS)
         self.hub = HUBS[rng.choice(list(HUBS))]
-        self.speed = rng.uniform(*SPEED_RANGE)
+        self.cruise = rng.uniform(*SPEED_RANGE)   # top speed on straight legs
+        self.speed = 0.0                         # current speed (starts on the pad)
         self.altitude = rng.uniform(*ALT_RANGE)
         self.mission_count = 0
         self.routes = []                     # all filed routes (for routes.csv)
@@ -183,6 +194,7 @@ class Drone:
         self.mission_count += 1
         self.route_id = f"{self.callsign}-R{self.mission_count:02d}"
         self.waypoints = ROUTE_BUILDERS[self.pattern](self.rng, self.hub)
+        self.corner_speeds = self._corner_speeds()
         self.next_wp = 1                     # index of the waypoint we're flying towards
         self.position = self.waypoints[0]
         self.heading = bearing_deg(self.waypoints[0], self.waypoints[1])
@@ -194,25 +206,55 @@ class Drone:
                 "altitude": round(self.altitude, 1),
             })
 
+    def _corner_speeds(self):
+        """Fastest speed allowed when passing each waypoint.
+
+        Changing direction by angle theta (radians) at speed v needs a velocity
+        change of about v * theta. We let that take ~2 s at ACCEL_MS2, so
+        v <= 2 * ACCEL_MS2 / theta. Sharp corners and the final waypoint: stop.
+        """
+        wps = self.waypoints
+        speeds = [0.0]                       # start of route: on the pad
+        for i in range(1, len(wps)):
+            if i == len(wps) - 1:
+                speeds.append(0.0)           # land back at the hub
+                continue
+            turn = abs((bearing_deg(wps[i], wps[i + 1]) - bearing_deg(wps[i - 1], wps[i]) + 180) % 360 - 180)
+            if turn > SHARP_TURN_DEG:
+                speeds.append(0.0)
+            elif turn < 1:
+                speeds.append(self.cruise)
+            else:
+                speeds.append(min(self.cruise, 2 * ACCEL_MS2 / math.radians(turn)))
+        return speeds
+
     def advance(self, dt):
-        """Move along the route for dt seconds (may pass several waypoints)."""
-        remaining = self.speed * dt          # metres to travel this step
-        while remaining > 0:
+        """Fly along the route for dt seconds, in small sub-steps.
+
+        Each sub-step: pick the speed we want (cruise, or slower if we must brake
+        for the next corner), change speed towards it by at most ACCEL_MS2, then move.
+        """
+        steps = round(dt / SUB_STEP_S)
+        for _ in range(steps):
             target = self.waypoints[self.next_wp]
             gap = distance_m(self.position, target)
-            if gap > remaining:
-                # Move part of the way towards the target
-                frac = remaining / gap
+            corner = self.corner_speeds[self.next_wp]
+            # Fastest speed from which we can still brake to the corner speed in time
+            desired = min(self.cruise, math.sqrt(corner ** 2 + 2 * ACCEL_MS2 * gap))
+            change = max(-ACCEL_MS2 * SUB_STEP_S, min(ACCEL_MS2 * SUB_STEP_S, desired - self.speed))
+            self.speed = max(MIN_SPEED_MS, self.speed + change)
+
+            move = self.speed * SUB_STEP_S
+            if move < gap:
+                frac = move / gap
                 self.heading = bearing_deg(self.position, target)
                 self.position = (
                     self.position[0] + (target[0] - self.position[0]) * frac,
                     self.position[1] + (target[1] - self.position[1]) * frac,
                 )
-                remaining = 0
             else:
-                # Reach the waypoint and carry on with the leftover distance
+                # Reached the waypoint (leftover of this tiny step is dropped)
                 self.position = target
-                remaining -= gap
                 self.next_wp += 1
                 if self.next_wp >= len(self.waypoints):
                     self._new_mission()      # back at hub: start the next mission

@@ -1,0 +1,65 @@
+"""Shared helpers for the evaluation scripts."""
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+DATASET = ROOT / "data" / "raw" / "adsb_injection" / "Dataset.csv"
+SIM_DIR = ROOT / "data" / "sim"
+LABELS = {0: "legit", 1: "path modification", 2: "ghost aircraft", 3: "velocity drift"}
+
+
+def load_mendeley():
+    """Load the ADS-B injection dataset with our collectors' column names."""
+    df = pd.read_csv(DATASET)
+    df = df.rename(columns={"lat": "latitude", "lon": "longitude",
+                            "lastposupdate": "time_position", "lastcontact": "last_contact",
+                            "heading": "true_track", "vertrate": "vertical_rate",
+                            "onground": "on_ground"})
+    df["source"] = "mendeley_adsb"      # real aircraft -> aircraft thresholds
+    return df
+
+
+def load_latest_sim():
+    """The most recent honest simulator output (data/sim/drones_*.csv)."""
+    files = sorted(SIM_DIR.glob("drones_*.csv"))
+    if not files:
+        raise SystemExit("No simulator output: run python scripts/generate_sim_traffic.py first")
+    return pd.read_csv(files[-1]), files[-1].name
+
+
+def run_check(check, df):
+    """Run a check over the rows in their current order; join results onto the rows."""
+    out = [check.check(row).to_dict() for row in df.to_dict("records")]
+    return df.join(pd.DataFrame(out, index=df.index), rsuffix="_result")
+
+
+def unique_jumps(flagged):
+    """Distinct events behind a set of suspicious rows.
+
+    Drops sticky follow-ons (evidence 'sticky') and stale re-sends
+    (same ID and same time_position) so each event counts once.
+    """
+    sticky = flagged["sticky"] if "sticky" in flagged else pd.Series(False, index=flagged.index)
+    direct = flagged[sticky != True]  # noqa: E712  (NaN means "not sticky")
+    return direct.drop_duplicates(["icao24", "time_position"])
+
+
+def attack_events(df, label):
+    """Split rows of one attack label into events: consecutive runs per aircraft.
+
+    Returns the rows with an 'event' column (aircraft id + run number). Expects
+    df sorted by time.
+    """
+    d = df.sort_values(["icao24", "time"], kind="stable").copy()
+    is_label = d.label == label
+    run_start = is_label & ~is_label.groupby(d.icao24).shift(fill_value=False)
+    d["event"] = run_start.groupby(d.icao24).cumsum()
+    d = d[is_label]
+    d["event"] = d.icao24 + "#" + d.event.astype(str)
+    return d
