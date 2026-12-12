@@ -230,3 +230,102 @@ half A, 0 on sim half B.
 
 All three checks catch attack *boundaries* (onset and end), not the smooth
 middle. 47 of 60 path modifications remain undetected by any rule so far.
+
+## Decision: "which side is real" belongs in the verdict-combining layer (2026-12-12)
+
+All three checks (movement, dynamics, kinematics) flag the **real** track when an
+attack ends: the return from fake to real is itself a jump / impossible change /
+mismatch window. Seen in the mixed stream: 199 (movement), 65 (dynamics) and 150
+(kinematics) legit rows flagged, all on attacked aircraft after an attack.
+
+So the fix is **built once, in the layer that combines verdicts**, not three
+times inside each check:
+- Each check keeps reporting what it sees ("a discontinuity at time T").
+- The combining layer keeps the pre-attack track (last position, speed, heading)
+  per ID. When a second discontinuity arrives inside the window, it asks whether
+  the new state continues the pre-attack track. If yes, the segment between the
+  two discontinuities is re-labelled as the anomaly and the current (real)
+  state is cleared.
+- One implementation means one threshold to justify, one set of tests, and the
+  checks stay simple and independent.
+- The independent-source check (RSS) is the strongest evidence for this: the
+  real aircraft's signal returns to its own baseline when the attack ends.
+
+The "Planned improvement" under the movement check's sticky verdict is
+superseded by this.
+
+## Independent-source probe: rss and doppler (2026-12-12)
+
+Scripts: `evaluation/probes/probe1_ranges.py` ... `probe4_baselines.py` (exploratory,
+not checks). Receiver fit and all tolerances use legit rows (label 0) only; attack
+rows were only looked at for feasibility.
+
+**What the dataset documents:** nothing about rss/doppler beyond their names. No
+units, no receiver location, no statement whether they were measured or
+generated. `Receiver messages.csv` is 270 raw messages with the same columns
+minus rss, doppler and label; no receiver position either.
+
+**Receiver location, fitted from rss:** grid search for the point where rss
+best follows log10(distance). Full legit set: 40.70 N, 73.45 W (Long Island),
+corr -0.91. Half A of legit aircraft alone: 40.69 N, 73.43 W (~2 km away), so
+the fit is stable. Aircraft are 4-77 km from it, median 49 km.
+
+**rss is physical.** Units undocumented: a dB scale, legit -90 to -61, so dBm
+or dBFS. Fit on half A: `rss = -17.54 * log10(distance_m) - 2.8`, close to the
+free-space -20 dB per decade. Bad values exist (aircraft a32a35 at +82.16 dB).
+- Across aircraft, residuals are heavy-tailed: half-A p99.9 14.8 dB, half B
+  max 28.5 dB. Transponder power differs per aircraft (median offset std 2.2 dB,
+  up to +8.7 dB). A single global curve is too loose to be a useful check.
+- Within one aircraft, rss is smooth: consecutive-report step p99 1.1-1.5 dB.
+  Shift vs the aircraft's own last 60 s: p99 3.2 dB, p99.9 10.2 dB, max 21.2.
+- Within a track whose distance changes by >= 0.15 decade (~41%), the slope of
+  rss vs log10(distance) is p10/p50/p90 -25.3 / -18.6 / -9.1 (87 legit tracks).
+
+**Feasibility on attacks (no tuning):**
+
+| | what rss shows |
+|---|---|
+| path modification (1) | nothing: median residual 0.4 dB, shift 0.1 dB. The generator kept the real aircraft's rss, and physically a 5 km offset at 50 km changes expected rss by only ~0.8 dB, below noise. |
+| ghost aircraft (2) | rss sits in a flat band (-70.5 to -63.6) whatever the claimed distance: within-track slope -0.8 vs legit -18.6. |
+| velocity drift (3) | median jump of 15.2 dB vs the aircraft's own last 60 s at onset: a different transmitter. |
+
+**Caveat, ghost results will be inflated.** A track check (does rss follow
+distance?) is sound physics: the same transmitter cannot keep a constant signal
+while its distance changes by 40%. But the dataset's ghosts were generated with
+rss drawn from a narrow flat band, which is the easiest possible case. A real
+attacker with one transmitter at a fixed spot also gives a near-constant rss
+(their distance to our receiver doesn't change), so the idea carries over, but
+an attacker who ramps transmit power to fake the expected curve would pass. Any
+ghost catch rate from this dataset is an upper bound, not a real-world estimate.
+
+**doppler is not usable here.** Size fits Hz at 1090 MHz (1 m/s closing speed =
+3.64 Hz; legit max 1,150 Hz ~ 316 m/s), but:
+- legit doppler vs predicted radial velocity: corr <= 0.10 for any receiver
+  location in a 4.5 x 6 deg grid;
+- 21% of legit rows exceed the physical maximum v/lambda;
+- on straight steady flight it jumps a median 98 Hz between 10 s reports;
+- attack rows: always -186 to +201, drawn from ~232 values reused across all
+  attacks, unrelated to speed. Synthetic.
+No relationship can be fitted from legit rows, so no doppler check is built.
+(Possibly it includes the receiver's oscillator offset; either way, unusable.)
+
+**ML shortcut risk, more of it:** |doppler| > 201 means certainly legit, and
+ghost rss sits in a narrow -70 to -63 band. A model given raw rss/doppler will
+learn the generator, not the physics. Report ML results with and without them.
+
+**Real world:** our live feeds are aggregated across receivers, so there is no
+per-receiver rss tied to a known location. For live aircraft this check
+returns UNKNOWN ("no receiver measurement"). Simulator and injector will
+generate rss from a fixed simulated receiver using the fitted curve, per-aircraft
+offset and noise above; injected attacks transmit from the attacker's location.
+
+## Future work
+
+- **Own RTL-SDR receiver in Dubai** (USB SDR + dump1090/readsb). Fixes two things
+  at once: thin live coverage (we'd see everything in line of sight, not what
+  sparse volunteer feeders upload) and missing real signal data (per-message
+  rss from a receiver at a known location, so the independent-source check
+  runs on live traffic instead of returning UNKNOWN).
+- Multilateration from several receivers as a stronger independent position:
+  one receiver's rss curve can be matched by an attacker controlling transmit
+  power; several receivers at different spots cannot easily be matched at once.
