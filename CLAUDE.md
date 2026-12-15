@@ -21,21 +21,20 @@ It never controls anything. Not affiliated with any aviation authority.
 
 ## Components
 1. Data feed (Python): ADS-B + OpenSky collectors, drone simulator.
-2. Detection, two layers:
-   a. Explainable rule checks: impossible speed/jump, stale or replayed timestamps,
-      duplicate IDs in two places, off filed route, disagreement with an independent
-      source (simulated telecom/Remote ID feed). Missing evidence = Unknown, not Suspicious.
-   b. ML anomaly model as a second opinion.
+2. Detection: explainable rule checks: impossible speed/jump, stale or replayed
+   timestamps, duplicate IDs in two places, off filed route, disagreement with an
+   independent source (simulated telecom/Remote ID feed). Missing evidence = Unknown,
+   not Suspicious. A verdict combiner turns them into one label per aircraft.
+   (ML is out of scope: see "Future work: ML" in NOTES.md.)
 3. Attack injector: spoofed position, cloned ID, replayed message.
-4. Evaluation: detection rate, false alarms, detection delay per attack type.
-   Compare rules only, ML only, and both combined.
+4. Evaluation: detection rate, false alarms, detection delay per attack type,
+   per check and combined. Thresholds are frozen (NOTES.md) before any attack run.
 5. API (FastAPI) serving statuses and alerts.
 6. Dashboard (Lovable or React): live map, alerts, attack lab, results.
 
 ## Planned layout
 - scripts/            data collectors and one-off tools
 - skytrust/checks/    rule-based checks
-- skytrust/ml/        ML anomaly model
 - skytrust/sim/       drone simulator + attack injector
 - skytrust/api/       FastAPI app
 - evaluation/         evaluation scripts and results
@@ -43,7 +42,7 @@ It never controls anything. Not affiliated with any aviation authority.
 - data/               collected/downloaded data (gitignored)
 
 ## Build order
-Week 1 data -> Week 2 check engine -> Week 3 attacks + evaluation ->
+Week 1 data -> Week 2 check engine -> Week 3 attacks + evaluation (rules only) ->
 Week 4 API + dashboard -> Week 5 deploy, README, demo video.
 
 ## Environment

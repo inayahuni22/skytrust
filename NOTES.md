@@ -862,3 +862,143 @@ is honest (the route check may flag it: the same "which side is real" problem).
 Test: reports within 15 m of the honest run while the real drone is 140+ m
 away; network fixes follow the real drone. **Honest runs are unchanged:** the
 s42 threshold run regenerates identically (72,000 reports, all fields equal).
+
+## Timestamp/replay and duplicate-ID checks (2026-12-15)
+
+Checks: `skytrust/checks/timestamp.py`, `skytrust/checks/duplicate_id.py`;
+validation: `evaluation/validate_timestamp.py` (honest data only: Mendeley
+label 0 and honest run `20261215_111758_s42`); tests: `tests/test_timestamp.py`,
+`tests/test_duplicate_id.py`. Design as approved, with the user's two additions
+(slow/stationary messages left out of the content test -> UNKNOWN; in
+duplicate-ID, a claimed time not newer than the ID's latest goes to the
+timestamp check and never starts a track). Three points were made precise
+while building, all **before any attack data was looked at**:
+
+1. **Tests 1-2 confirm on "2 failing messages within 30 s", not "2 in a row".**
+   A replay arrives *interleaved* with the live messages (0.5 s after each), so
+   every other message passes; "in a row" would never trigger on exactly the
+   attack it exists for.
+2. **The content-repeat test only applies to a message with a new position
+   time** (newer than any seen for this ID). Found on legit half A: 13
+   messages repeat an older message's content; 10 are slow/on the ground (the
+   user's exclusion), the other 3 are stale positions (position time frozen)
+   whose speed or altitude flips between values seen before. A message with no
+   new position time is the feed re-sending its latest position. Old-stamped
+   replays land there too and are left to tests 1-2; re-stamped replays carry
+   a new time and are tested.
+3. **Duplicate-ID alternation is counted since the two tracks coexist**: each
+   track needs 2 messages since the newer track's first message (within 30 s).
+   Counting "2 in the last 30 s" would flag every single jump for 30 s (the
+   old track still holds its pre-jump messages); a single jump is the movement
+   check's job.
+
+Also: a message stamped in the future (beyond tolerance) never moves "newest"
+forward, so one forged clock can't make every later honest message look old.
+
+**Thresholds (half A, p99.9 x 1.5 rounded up; floor where honest data never fails):**
+
+| | aircraft half A | aircraft code | drones half A | drones code |
+|---|---|---|---|---|
+| age (arrival - last_contact) | max 300, p99.9 298 s -> 447 | **450 s** | 0 | **2 s** (floor) |
+| future stamp | never | **2 s** (floor) | never | **2 s** (floor) |
+| position time backwards | never | **2 s** (floor) | never | **2 s** (floor) |
+
+- Aircraft age is weak by nature: OpenSky keeps a state vector up to 300 s after
+  the aircraft was last heard, so only replays more than ~7.5 min old fail test 1.
+- Floors: aircraft timestamps are whole seconds (1 s x 1.5 -> 2 s). Drones: the
+  simulator has **no latency or clock error** (timestamp = arrival exactly), so
+  the drone 2 s is a **modelling assumption** (honest latency + clock error
+  under ~1 s, x 1.5), not a measurement. The validation exercises it but can't
+  confirm it: any value would pass on this data.
+
+**False alarms, held-out half B (and half A for reference): 0 everywhere.**
+
+| | timestamp | duplicate-ID |
+|---|---|---|
+| aircraft half B (127) | 0 (OK 3,921, Unknown 1,823: 1,236 missing speed/heading, 587 slow/ground) | 0 (never a second track) |
+| aircraft half A (126) | 0 | 0 (never a second track) |
+| drones half B (20) | 0 (OK 35,976, Unknown 24 slow) | 0 (never a second track) |
+| drones half A (20) | 0 | 0 |
+
+**Combined (8 checks), honest:** legit half B still 26 suspicious rows, all rss
+(unchanged); sim half B 0. More checks answering OK moves legit half B from
+Unknown 1,708 to 431 (Consistent 1,040 -> 2,317); Trusted unchanged at 2,970.
+
+**Limitations:**
+- A replay re-stamped to now *with small noise added to the content* passes the
+  timestamp check; it is left to movement, duplicate-ID, rss and network.
+- Duplicate-ID can't separate two transmitters closer than one report
+  interval's reachable distance (drones 40-65 m, aircraft ~0.4-3.8 km). A
+  replay of a hovering or slow drone's recent messages may be reachable.
+- Hovering drones and parked aircraft are UNKNOWN for the content test: a
+  replay of a hovering drone is not seen by it.
+
+## FROZEN THRESHOLDS (2026-12-15)
+
+Frozen before the pre-registered predictions and before the first attack
+evaluation (no drone attack data has been evaluated; Mendeley attack rows have
+not been run through the timestamp or duplicate-ID checks). **Any change after
+this commit is post-hoc**: labelled as such, and it needs a fresh attack run
+with new seeds to count. Source of truth is the code; this table must match it.
+
+| check | parameter | aircraft | drones | origin |
+|---|---|---|---|---|
+| movement | speed limit + noise | 350 m/s + 300 m | 25 m/s + 15 m | physics; legit / sim max |
+| movement | longest judged gap | 300 s | 60 s | design |
+| movement | sticky suspicious window | 60 s | 60 s | design |
+| dynamics | max acceleration + allowance | 5 m/s2 + 2 m/s (speed) | 6 m/s2 + 2 m/s (velocity vector) | physics |
+| dynamics | max turn rate + allowance | 6 deg/s + 3 deg (>= 50 m/s) | n/a (in vector) | physics |
+| dynamics | longest judged gap | 60 s | 20 s | design |
+| kinematics | window / min points / min span | 30 s / 3 / 18 s | 8 s / 4 / 5 s | design |
+| kinematics | speed tolerance abs / rel | 5 m/s / 9% | 2 m/s / 32% | split-half |
+| kinematics | heading tolerance | 5 deg (>= 50 m/s) | 16 deg (>= 3 m/s) | split-half |
+| kinematics | turning = headings spread over | 10 deg | 10 deg | design |
+| kinematics | persistence | 2 windows | 2 windows | design |
+| rss | curve | Mendeley receiver 40.672 N 73.398 W, -17.13 dB/dec, -4.36 | per receiver RX1-RX5, -24.9..-25.3 dB/dec | split-half fit |
+| rss | step tolerance | 5.5 dB | 9.0 dB | split-half |
+| rss | persistence / baseline / min reports | 2 / 60 s / 3 | same | design |
+| rss | baseline freeze max | 300 s | 300 s | design |
+| rss | max position age; valid rss | 15 s; -100..-20 dB | same | design |
+| rss | near-ground gate (< 1,000 m and < 20 km) | **off** (post-hoc, comparison only) | never applies | post-hoc |
+| route | corridor (declared default) | n/a (no flight plans) | 30 m sideways, 20 m vertical | error budget |
+| route | GPS allowance / persistence | n/a | 10 m, 15 m / 3 reports | 5 x GNSS sd; design |
+| network | tolerance | n/a (no feed) | 190 m | split-half |
+| network | max fix age / speed cap / persistence | n/a | 10 s / 25 m/s / 3 reports | design |
+| timestamp | message age (arrival - own timestamp) | 450 s | 2 s | split-half; drone floor assumed |
+| timestamp | future stamp / backwards position time | 2 s / 2 s | 2 s / 2 s | floors |
+| timestamp | confirmation (tests 1-2) | 2 failures within 30 s | same | design |
+| timestamp | content-repeat memory / slow cutoff | 15 min / 1 m/s or on ground | same | design |
+| duplicate-ID | reachability | movement limits (350 m/s + 300 m) | movement limits (25 m/s + 15 m) | physics |
+| duplicate-ID | window / messages per track / max tracks | 30 s / 2 / 4 | same | design |
+| combiner | suspicious / trusted rule | any check suspicious; >= 2 OK incl. rss or network | same | design |
+| combiner | lost contact | 60 s | 60 s | design |
+| recovery | **off** for both (drone rule pre-registered above) | position/speed tol 0-10 s 500 m / 25 m/s; 10-30 s 2,800 m / 34 m/s; cap 30 s | 0-10 s 145 / 25; 10-30 s 880 / 27; 30-60 s 2,340 / 26; 60-120 s 4,555 / 26; cap 120 s | split-half |
+| recovery | signal test | 5.5 dB | 5.5 dB | = rss aircraft step |
+
+Data: honest thresholds from `20261215_111758_s42` (sim) and Mendeley label 0,
+halves by ID with seed 7. Attack runs use seeds >= 1000 only.
+
+## Future work: ML (dropped from scope, 2026-12-15)
+
+The ML anomaly layer is out of scope. Reason: the labelled dataset has
+shortcuts a model would learn instead of the physics, so it would score
+falsely well:
+- **Self-consistent attacks:** the Mendeley generator builds fake positions from
+  the fake velocity and heading, so attack rows have exactly 0.0 deg heading
+  error; "too perfect = attack" is an artefact, and real attackers' messages
+  carry noise.
+- **Synthetic doppler:** attack rows draw doppler from ~232 reused values
+  (-186..+201 Hz) unrelated to speed, so |doppler| > 201 means "certainly legit".
+- **Flat ghost rss:** ghost aircraft have rss in a narrow -70..-63 band whatever
+  their distance.
+A high score on this dataset would mostly measure how well a model detects
+the generator, not attacks.
+
+Any future ML should:
+- be trained on **our own simulated attacks** (injector + in-simulator GPS spoof,
+  with realistic noise) or on **fresh receiver data** (own RTL-SDR, see Future
+  work above), never on the Mendeley shortcuts;
+- be **compared against the rules baseline** (the frozen thresholds above) on the
+  same held-out data, per attack type, including false alarms and delay;
+- report results with and without the shortcut-prone features, and treat a
+  surprisingly high score as a warning, not a win.
