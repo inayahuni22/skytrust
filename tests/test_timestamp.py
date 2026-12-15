@@ -114,3 +114,27 @@ def test_missing_timestamp_is_unknown():
     r = drone(10)
     del r["time_position"], r["last_contact"]
     assert run([r])[0].verdict == Verdict.UNKNOWN
+
+
+# --- post-hoc rule: same timestamp, different position -------------------------
+
+def test_replay_stamped_with_the_live_timestamp_is_flagged():
+    live = honest(400)
+    replay = []
+    for r in live:
+        if 300 <= r["time"] < 320:
+            old = dict(next(x for x in live if x["time"] == r["time"] - 100))
+            old.update(time=r["time"] + 0.1, time_position=r["time"], last_contact=r["time"])
+            replay.append(old)
+    stream = sorted(live + replay, key=lambda r: r["time"])
+    results = dict(zip([id(r) for r in stream], run(stream)))
+    assert results[id(replay[0])].verdict == Verdict.UNKNOWN            # one conflict: waiting
+    assert all(results[id(r)].verdict == Verdict.SUSPICIOUS for r in replay[1:])
+    assert "conflicting duplicate" in results[id(replay[1])].reason
+    assert all(results[id(r)].verdict == Verdict.OK for r in live)
+
+
+def test_same_timestamp_same_place_is_a_resend_not_a_conflict():
+    stream = honest(60)
+    resend = dict(stream[-1], time=stream[-1]["time"] + 1)              # same position time, same place
+    assert run(stream + [resend])[-1].verdict != Verdict.SUSPICIOUS

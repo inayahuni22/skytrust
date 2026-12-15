@@ -41,7 +41,12 @@ from skytrust.sim.radio import RECEIVERS, Transmitter
 ROGUE = ("jump", "drift", "position_only")
 EXTERNAL = ("clone", "replay")
 IN_FLIGHT = ("gps_spoof",)
-ALL_TYPES = ROGUE + EXTERNAL + IN_FLIGHT
+ALL_TYPES = ROGUE + EXTERNAL + IN_FLIGHT      # the default plan (unchanged since seeds 1101-1103)
+# Added after the first evaluation, selectable by name only (--kinds), so the
+# default plan and earlier seeds are unchanged:
+#   replay_sametime  like replay, but each copy carries the EXACT timestamp of the
+#                    live message it follows (the deliberate form of the A034 miss)
+EXTRA_TYPES = ("replay_sametime",)
 
 DURATION_RANGE_S = (60.0, 300.0)
 WARMUP_S = 300.0                    # baselines exist before any attack starts
@@ -62,6 +67,8 @@ def draw_params(rng, kind, start, run_start):
                 "bearing_deg": round(b, 1)}
     if kind == "clone":
         return {"shift_m": round(_log_uniform(rng, 300, 3000), 1), "bearing_deg": round(b, 1)}
+    if kind == "replay_sametime":
+        return {"delay_s": round(rng.uniform(30, min(600.0, start - run_start)), 1)}
     if kind == "replay":
         max_delay = min(600.0, start - run_start)
         return {"delay_s": round(rng.uniform(30, max_delay), 1), "restamp": rng.random() < 0.5}
@@ -177,6 +184,23 @@ def add_replay(spec, rng, reports, truth):
     return added
 
 
+def add_replay_sametime(spec, rng, reports, truth):
+    """Re-broadcast earlier messages, each stamped with the live message's own timestamp."""
+    p = spec["params"]
+    victim = [r for r in reports if r["icao24"] == spec["icao24"]]
+    site, radio = _attacker_site(rng, victim), Transmitter(rng)
+    spec["params"]["attacker_lat"], spec["params"]["attacker_lon"] = round(site[0], 6), round(site[1], 6)
+    added = []
+    live = [r for r in victim if spec["start"] <= r["time"] < spec["end"]]
+    for i, r in enumerate(live):
+        old = min(victim, key=lambda x: abs(x["time"] - (r["time"] - p["delay_s"])))
+        msg = _injected_copy(old, f"{spec['icao24']}-{spec['attack_id']}-{i:05d}", r["time"] + 0.1, site, radio,
+                             rng, restamp_to=r["time"])
+        added.append(msg)
+        truth[msg["msg_id"]] = _truth_injected(msg, spec, site)
+    return added
+
+
 def _truth_injected(msg, spec, site):
     return {"msg_id": msg["msg_id"], "icao24": msg["icao24"], "time": msg["time"],
             "true_lat": None, "true_lon": None, "true_alt": None,      # no drone behind this message
@@ -223,6 +247,8 @@ def inject(run, plan, rng):
             added += add_clone(spec, rng, run.reports, truth)
         elif spec["type"] == "replay":
             added += add_replay(spec, rng, run.reports, truth)
+        elif spec["type"] == "replay_sametime":
+            added += add_replay_sametime(spec, rng, run.reports, truth)
     run.reports = sorted(run.reports + added, key=lambda r: r["time"])
     run.truth = sorted(truth.values(), key=lambda t: t["time"])
     return run

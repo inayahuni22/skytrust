@@ -115,3 +115,15 @@ def test_gps_spoof_moves_the_real_drone_but_not_its_reports():
     # Other drones are untouched (no extra randomness): identical to the honest run
     other = [r for r in run.reports if r["icao24"] == "~d00002"]
     assert all(r["latitude"] == h[r["msg_id"]]["latitude"] for r in other)
+
+
+def test_replay_sametime_copies_old_content_with_the_live_timestamp(base):
+    run, before = injected(base, [spec("replay_sametime", {"delay_s": 120.0})])
+    added = [r for r in run.reports if r["msg_id"] not in before]
+    live_times = {r["time_position"] for r in run.reports if r["msg_id"] in before and r["icao24"] == "~d00001"}
+    assert added and all(r["time_position"] in live_times for r in added)        # same timestamp as a live one
+    assert all(r["time"] == pytest.approx(r["time_position"] + 0.1) for r in added)
+
+
+def test_default_plan_is_unchanged_by_the_extra_type():
+    assert "replay_sametime" not in attacks.ALL_TYPES

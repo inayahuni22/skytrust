@@ -9,6 +9,11 @@ Three tests per message (per ID):
      far in the FUTURE = a forged clock.
   2. TIME ORDER: the message's position time goes backwards compared with the
      newest position time already seen for this ID, by more than a tolerance.
+     POST-HOC (added after the drone attack evaluation, NOTES.md): also fails
+     when the position time EQUALS the newest but the position differs by more
+     than the movement check's noise allowance (15 m drones, 300 m aircraft):
+     two different positions can't share one timestamp. Without this, a replay
+     stamped with a live message's exact timestamp passed every check.
      Only messages that pass test 1 can move "newest" forward, so one forged
      future timestamp can't make every honest message after it look old.
   3. CONTENT REPEAT: a message with a NEW position time whose exact content
@@ -40,6 +45,7 @@ floor in the kinematics check.
 
 from collections import deque
 
+from skytrust.checks.movement import LIMITS as MOVEMENT_LIMITS, haversine_m
 from skytrust.checks.result import CheckResult, Verdict
 from skytrust.checks.util import is_missing, vehicle_class
 
@@ -51,6 +57,8 @@ LIMITS = {
     "aircraft": {"max_age_s": 450.0, "max_future_s": 2.0, "max_backwards_s": 2.0},
     "drone":    {"max_age_s": 2.0,   "max_future_s": 2.0, "max_backwards_s": 2.0},
 }
+
+SAME_TIME_CONFLICT = True  # post-hoc rule (see test 2); switchable only to measure its effect
 
 MEMORY_S = 900.0          # content repeat: remember 15 minutes of messages
 SLOW_MS = 1.0             # slower than this (or on the ground): content test not applied
@@ -106,6 +114,7 @@ class TimestampCheck:
     def __init__(self, limits=LIMITS):
         self.limits = limits
         self.newest_pos = {}    # icao24 -> newest position time seen (from messages passing test 1)
+        self.newest_where = {}  # icao24 -> (lat, lon) of that newest message
         self.failures = {}      # icao24 -> deque of arrival times of messages failing tests 1-2
         self.memory = {}        # icao24 -> {content: (arrival, position time)}
         self.order = {}         # icao24 -> deque of (arrival, content) for pruning
@@ -144,8 +153,17 @@ class TimestampCheck:
             evidence["backwards_s"] = round(max(back, 0.0), 2)
             if back > lim["max_backwards_s"]:
                 problems.append(f"position time is {back:.0f} s older than the newest already seen")
+            elif back == 0 and SAME_TIME_CONFLICT:
+                apart = self._apart(icao, report)
+                noise = MOVEMENT_LIMITS[vehicle_class(report)]["noise_m"]
+                if apart is not None and apart > noise:
+                    evidence["same_time_apart_m"] = round(apart, 1)
+                    problems.append(f"same timestamp as the latest message but {apart:.0f} m away "
+                                    f"(conflicting duplicate)")
         if new_position and age_ok:
             self.newest_pos[icao] = t_pos
+            lat, lon = _num(report.get("latitude")), _num(report.get("longitude"))
+            self.newest_where[icao] = None if None in (lat, lon) else (lat, lon)
 
         # -- test 3: content repeat ---------------------------------------------
         repeat, content_note = self._content(icao, report, arrival if arrival is not None else claimed,
@@ -171,6 +189,13 @@ class TimestampCheck:
         if content_note:
             return self._result(Verdict.UNKNOWN, f"timestamps fine; {content_note}", evidence)
         return self._result(Verdict.OK, "timestamps fine and not a copy of an earlier message", evidence)
+
+    def _apart(self, icao, report):
+        where = self.newest_where.get(icao)
+        lat, lon = _num(report.get("latitude")), _num(report.get("longitude"))
+        if where is None or None in (lat, lon):
+            return None
+        return haversine_m(where[0], where[1], lat, lon)
 
     def _content(self, icao, report, now, t_pos, new_position, evidence):
         """Returns (reason if an exact repeat of an older message, else None; note if not tested)."""

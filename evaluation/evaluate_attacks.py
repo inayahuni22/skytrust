@@ -14,19 +14,27 @@ For each attack run in data/sim/attacks/ (seeds >= 1000):
 Ground truth (truth.csv, events.csv) is joined only after the checks have run.
 
 Usage (from the project root):
-    python evaluation/evaluate_attacks.py
+    python evaluation/evaluate_attacks.py --seeds 1101,1102,1103            # pre-registered headline
+    python evaluation/evaluate_attacks.py --seeds 1201,1202,1203 --tag posthoc \
+        --no-recovery --compare-without-fix                                  # post-hoc fix runs
+
+Two "caught" counts per event: the pre-registered one (any message of the ID in
+[start, end + 1 s]) and the STRICT one (a falsified/injected message flagged),
+which doesn't count the honest return report that can land in the extra second.
 """
 
+import argparse
 import json
 
 import pandas as pd
 
 from common import ATTACK_DIR
 from skytrust.checks.route import load_routes
+from skytrust.checks import timestamp as timestamp_check
 from skytrust.combiner import Combiner
 
 CHECKS = ["movement", "dynamics", "kinematics", "rss", "route", "network", "timestamp", "duplicate_id"]
-TYPES = ["jump", "drift", "position_only", "clone", "replay", "gps_spoof"]
+TYPES = ["jump", "drift", "position_only", "clone", "replay", "gps_spoof", "replay_sametime"]
 pd.set_option("display.width", 250)
 pd.set_option("display.max_columns", 30)
 
@@ -42,6 +50,8 @@ def variant(kind, p):
         return "<500 m" if p["shift_m"] < 500 else ">=500 m"
     if kind == "replay":
         return "re-stamped" if p["restamp"] else "old timestamps"
+    if kind == "replay_sametime":
+        return "live timestamp"
     if kind == "gps_spoof":
         d = final_offset(kind, p)
         return "drag <200 m" if d < 200 else ("200-250 m" if d < 250 else ">=250 m")
@@ -83,15 +93,20 @@ def per_event(res, events, run):
         p = dict(e.params, _dur=e.end - e.start)
         w = res[(res.icao24 == e.icao24) & (res.time >= e.start) & (res.time <= e.end + 1)]
         sus = w[w.combined == "suspicious"]
+        inj = w[w.injected == True]  # noqa: E712
+        sus_inj = inj[inj.combined == "suspicious"]
         after = res[(res.icao24 == e.icao24) & (res.time > e.end + 1)]
         out.append({
             "run": run, "attack_id": e.attack_id, "type": e.type, "drone": e.icao24,
             "variant": variant(e.type, p), "duration_s": round(e.end - e.start),
-            "size_m": round(final_offset(e.type, p)) if e.type not in ("replay",) else None,
+            "size_m": round(final_offset(e.type, p)) if not e.type.startswith("replay") else None,
             "delay_param": p.get("delay_s"),
             "caught": len(sus) > 0,
             "delay_s": round(sus.time.min() - e.start, 1) if len(sus) else None,
+            "caught_strict": len(sus_inj) > 0,
+            "delay_strict_s": round(sus_inj.time.min() - e.start, 1) if len(sus_inj) else None,
             **{c: bool((w[f"v_{c}"] == "suspicious").any()) for c in CHECKS},
+            **{f"strict_{c}": bool((inj[f"v_{c}"] == "suspicious").any()) for c in CHECKS},
             "after_end_flag_rows": int((after.combined == "suspicious").sum()),
             "after_end_checks": ",".join(c for c in CHECKS if (after[f"v_{c}"] == "suspicious").any()),
         })
@@ -129,8 +144,18 @@ def recovery_test(base, rec, ev_base):
 
 
 def main():
-    runs = sorted(p for p in ATTACK_DIR.glob("*_s*") if (p / "events.csv").exists())
-    all_ev, fa_rows, rec_out = [], [], []
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seeds", required=True, help="comma-separated attack seeds to evaluate")
+    ap.add_argument("--tag", default="", help="suffix for output files")
+    ap.add_argument("--no-recovery", action="store_true")
+    ap.add_argument("--compare-without-fix", action="store_true",
+                    help="also run with the post-hoc same-timestamp rule switched off")
+    args = ap.parse_args()
+    seeds = {f"_s{s}" for s in args.seeds.split(",")}
+    tag = f"_{args.tag}" if args.tag else ""
+    runs = sorted(p for p in ATTACK_DIR.glob("*_s*")
+                  if (p / "events.csv").exists() and any(p.name.endswith(s) for s in seeds))
+    all_ev, fa_rows, rec_out, nofix = [], [], [], []
     for path in runs:
         reports, routes, network, truth, events = load_run(path)
         print(f"{path.name}: {len(reports)} reports, {reports.icao24.nunique()} drones, {len(events)} events")
@@ -152,19 +177,41 @@ def main():
         for _, r in fl.head(10).iterrows():
             print(f"   FALSE ALARM {r.icao24} t={r.time:.0f}: {r.reason[:200]}")
 
-        rec, comb = run_stream(reports, routes, network, recovery=True, departure_rule=True)
-        rec = rec.merge(truth, on="msg_id", how="left")
-        wrong, lost, cleared, real_flagged = recovery_test(res, rec, ev)
-        rec_out.append((path.name, wrong, lost, cleared, real_flagged, comb.episodes, rec))
-        res.to_csv(path / "eval_rows.csv", index=False)
+        if args.compare_without_fix:
+            timestamp_check.SAME_TIME_CONFLICT = False
+            off, _ = run_stream(reports, routes, network)
+            timestamp_check.SAME_TIME_CONFLICT = True
+            off = off.merge(truth, on="msg_id", how="left")
+            ev_off = per_event(off, events, path.name)
+            nofix.append(ev_off.assign(fa_clean_rows=int((off[~off.icao24.isin(set(events.icao24))].combined
+                                                          == "suspicious").sum())))
+        if not args.no_recovery:
+            rec, comb = run_stream(reports, routes, network, recovery=True, departure_rule=True)
+            rec = rec.merge(truth, on="msg_id", how="left")
+            wrong, lost, cleared, real_flagged = recovery_test(res, rec, ev)
+            rec_out.append((path.name, wrong, lost, cleared, real_flagged, comb.episodes, rec))
+        res.to_csv(path / f"eval_rows{tag}.csv", index=False)
 
     ev = pd.concat(all_ev, ignore_index=True)
-    ev.to_csv(ATTACK_DIR / "eval_events.csv", index=False)
+    ev.to_csv(ATTACK_DIR / f"eval_events{tag}.csv", index=False)
 
     print("\n" + "=" * 90 + "\nPER TYPE (combined + per check, events caught)\n" + "=" * 90)
     rows = []
     for t in TYPES:
         d = ev[ev.type == t]
+        if not len(d):
+            continue
+        rows.append({"type": t, "events": len(d), "caught (pre-reg)": int(d.caught.sum()),
+                     "caught STRICT": int(d.caught_strict.sum()),
+                     **{f"s_{c}": int(d[f"strict_{c}"].sum()) for c in CHECKS},
+                     "delay med (strict)": d.delay_strict_s.median(), "delay max (strict)": d.delay_strict_s.max()})
+    print(pd.DataFrame(rows).to_string(index=False))
+    print("\n(pre-registered window, per check, for reference)")
+    rows = []
+    for t in TYPES:
+        d = ev[ev.type == t]
+        if not len(d):
+            continue
         rows.append({"type": t, "events": len(d), "caught": int(d.caught.sum()),
                      **{c: int(d[c].sum()) for c in CHECKS},
                      "delay med": d.delay_s.median(), "delay max": d.delay_s.max(),
@@ -173,16 +220,32 @@ def main():
 
     print("\nPER VARIANT")
     v = ev.groupby(["type", "variant"]).agg(events=("caught", "size"), caught=("caught", "sum"),
+                                            caught_strict=("caught_strict", "sum"),
                                             delay_med=("delay_s", "median"))
     print(v.to_string())
 
-    print("\nEVERY MISSED EVENT")
-    cols = ["run", "attack_id", "type", "drone", "variant", "duration_s", "size_m", "delay_param"]
-    print(ev[~ev.caught][cols].to_string(index=False))
+    print("\nEVERY MISSED EVENT (strict)")
+    cols = ["run", "attack_id", "type", "drone", "variant", "duration_s", "size_m", "delay_param", "caught"]
+    print(ev[~ev.caught_strict][cols].to_string(index=False))
+
+    if nofix:
+        off = pd.concat(nofix, ignore_index=True)
+        print("\nEFFECT OF THE POST-HOC RULE (same streams, rule off vs on, strict)")
+        cmp = pd.DataFrame({"off": off.groupby("type").caught_strict.sum(),
+                            "on": ev.groupby("type").caught_strict.sum(),
+                            "events": ev.groupby("type").size()})
+        print(cmp.to_string())
+        changed = ev.merge(off, on=["run", "attack_id"], suffixes=("", "_off"))
+        changed = changed[changed.caught_strict != changed.caught_strict_off]
+        print("events whose outcome changed: " + ", ".join(f"{r.run[-5:]} {r.attack_id} {r.type}"
+                                                           for r in changed.itertuples()))
+        print(f"clean-drone suspicious rows with the rule off: {off.groupby("run").fa_clean_rows.first().sum()}")
 
     print("\nFALSE ALARMS")
     print(pd.DataFrame(fa_rows).T.to_string())
 
+    if args.no_recovery:
+        return
     print("\n" + "=" * 90 + "\nPRE-REGISTERED RECOVERY TEST (drones, seen-off rule)\n" + "=" * 90)
     tot_wrong = sum(len(w) for _, w, *_ in rec_out)
     tot_lost = sum(len(l) for _, _, l, *_ in rec_out)

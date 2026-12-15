@@ -1,5 +1,57 @@
 # SkyTrust notes
 
+## EVALUATION SUMMARY (detection work closed 2026-12-15)
+
+Rule-based checks only (no ML: see "Future work: ML"). Every threshold was
+frozen (table: "FROZEN THRESHOLDS") and predictions were committed before any
+attack run. Details and every case: sections further down.
+
+**Headline: drone attacks, pre-registered** (seeds 1101-1103, 144 events; an
+event is caught when a falsified message is labelled Suspicious):
+
+| attack | caught | median delay | main checks |
+|---|---|---|---|
+| position jump (100-2,000 m) | **24/24** | 1 s | movement, route, kinematics, network |
+| slow drift, velocity faked to match | **22/24** | 41 s | route, network |
+| slow drift, position only | **21/24** | 47 s | route, network |
+| cloned ID (second transmitter) | **24/24** | 2 s | duplicate-ID, movement |
+| replay (old or re-stamped) | **23/24** | 2 s | timestamp |
+| in-flight GPS spoof | **11/24** | 148 s | network (independent position) |
+
+**False alarms:** drones 0 of 217,092 honest messages in the headline runs
+(0 on the 48 clean drones). Post-hoc runs: 2 of 249,189 (rss, single reports
+just over tolerance). Aircraft (Mendeley legit half B, held out): 26 reports
+on 4 of 127 aircraft, all rss on low, slow aircraft close to the receiver,
+where the free-space model breaks.
+
+**Misses and why:**
+- **GPS spoof: 13 missed**, all dragged < 200 m before the spoof ended. The
+  reports stay on route and self-consistent, so only the network position sees
+  it, and the network is coarse (190 m tolerance).
+- **Drift / position only: 5 missed**, all with final offsets 55-187 m: too
+  small to leave the route corridor sideways (or running along the route), and
+  under the network tolerance.
+- **Replay: 1 missed**, stamped with exactly a live message's timestamp, so
+  every check took it for a re-send. Fixed post-hoc (below).
+- Structural: every check also flags the **real** track when an attack ends
+  (the jump back). The "which side is real" recovery step was tested as
+  pre-registered and **stays off**: it wrongly cleared 29 attack rows from small
+  jumps.
+
+**Aircraft (Mendeley dataset, first five checks only; timestamp and
+duplicate-ID never run on its attack rows):** path modification 15/60, velocity
+drift 82/117, ghost aircraft 22/22. The ghost result is inflated: the dataset's
+ghosts jump ~10 km per report. The dataset's attacks are self-consistent, which
+hides most path modifications from every motion check.
+
+**What is post-hoc** (chosen after seeing results, reported separately):
+- **same-timestamp rule** in the timestamp check. Tested on fresh seeds
+  1201-1203: the deliberate same-timestamp replay caught 24/24 (10/24 without
+  it), no other outcome changed, no new false alarms;
+- **rss near-ground gate** for aircraft: off by default, comparison only;
+- the `replay_sametime` attack type, added to test the fix.
+
+
 Findings worth remembering when designing checks and thresholds.
 
 ## Simulated drones: implied vs reported speed (2026-12-11)
@@ -1212,3 +1264,52 @@ magnitude estimate missed two things:
   that continues the previous one, so one wrong close becomes 3-8 rows.
 **Departure then return is not enough evidence when the departure is the
 attack itself.** The same objection as on the Mendeley data, now on drones.
+
+## POST-HOC: same-timestamp rule in the timestamp check (2026-12-15)
+
+**Post-hoc: added after the drone attack results above, which stay the
+headline and are not re-run.** Only the timestamp check changed.
+
+**Rule:** test 2 (time order) also fails when a message's position time
+**equals** the newest one seen for this ID but its position is more than the
+movement check's noise allowance away (15 m drones, 300 m aircraft). Two
+different positions can't share one timestamp. The confirmation rule is the
+same as test 2's (2 failures within 30 s). **No threshold was added or changed:**
+the distance is the movement check's existing allowance. The switch
+`timestamp.SAME_TIME_CONFLICT` exists only to measure the effect.
+
+**Honest data:** the rule never fires. 0 messages on legit half A/B and honest
+drone half A/B; combined labels on half B identical to before (aircraft 26 rss
+rows as before, drones 0).
+
+**Fresh runs:** seeds **1201, 1202, 1203** (never evaluated), 72 drones, 8
+events per type (16 clean drones per run, as before). A seventh type was added
+to the injector, **`replay_sametime`**: the deliberate form of the A034 miss,
+where each replayed copy carries the exact timestamp of the live message it
+follows (arrives 0.1 s later). It is selectable by name only; the default plan
+is unchanged (seed 1101's plan reproduces exactly; tested).
+Script: `python evaluation/evaluate_attacks.py --seeds 1201,1202,1203 --tag posthoc --no-recovery --compare-without-fix`.
+
+**Effect, same streams, rule off vs on (strict count):**
+
+| type | events | rule off | rule on |
+|---|---|---|---|
+| replay_sametime | 24 | 10 (rss only) | **24** (timestamp 24, delay median 3.3 s, max 4.0 s) |
+| all six other types | 144 | 126 | 126 (no event changed) |
+
+**Replication of the other types on fresh seeds (strict, rule on):** jump 24/24,
+drift 24/24, position_only 21/24, clone 24/24, replay 24/24, gps_spoof 9/24.
+These are consistent with the headline: misses are again position_only under
+~120 m (56, 106, 117 m) and gps_spoof with drag < 200 m (15 events, 46-186 m).
+
+**False alarms:** clean drones **0** (86,400 messages, rule on or off). But **2
+honest rows on attacked drones before their attack started**, both from the drone
+**rss** check: s1202 ~d00031 (RX3, 10.1 dB, 832 s before its clone) and s1203
+~d00035 (RX4, 9.7 dB, 2,868 s before its replay), each a single row just over
+the frozen 9.0 dB step tolerance. They don't come from this rule (rss is
+unchanged, and the counts are identical with the rule off). **The first drone
+false alarms seen: 2 of 249,189 honest messages** (pre-registered runs: 0 of
+217,092). Tolerance not changed (frozen).
+
+**Status:** the rule is now in the code (default on). It counts as tested on
+fresh seeds, but it remains a post-hoc addition and is reported separately.
