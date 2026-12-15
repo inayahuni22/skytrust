@@ -164,10 +164,12 @@ def main():
     parser.add_argument("--drones", type=int, default=10)
     parser.add_argument("--minutes", type=float, default=20)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--wind", type=float, default=None,
+                        help="mean wind speed in m/s (default: random, 2-10)")
     args = parser.parse_args()
 
     start = time.time()                  # timestamps start "now"
-    reports, routes = simulate(args.drones, args.minutes * 60, start, args.seed)
+    reports, routes = simulate(args.drones, args.minutes * 60, start, args.seed, args.wind)
 
     SIM_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")

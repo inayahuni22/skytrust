@@ -42,6 +42,11 @@ def load_latest_sim():
     return pd.read_csv(files[-1]), files[-1].name
 
 
+def load_sim_routes(sim_name):
+    """Filed routes for a simulator run (routes_<stamp>.csv next to drones_<stamp>.csv)."""
+    return pd.read_csv(SIM_DIR / sim_name.replace("drones_", "routes_"))
+
+
 def run_check(check, df):
     """Run a check over the rows in their current order; join results onto the rows."""
     out = [check.check(row).to_dict() for row in df.to_dict("records")]

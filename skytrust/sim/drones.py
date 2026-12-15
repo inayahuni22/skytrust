@@ -9,8 +9,23 @@ Each drone flies repeated missions of one type from an inland hub:
 Drones fly straight lines between waypoints at a cruise speed and altitude
 chosen per drone. They accelerate gently (2.5 m/s2), stop at sharp corners and
 slow down for gentle ones, like real multirotors on waypoint missions. Each
-drone reports a position every 2 seconds. Small GPS
-noise is added to the *reported* position only; the true track stays clean.
+drone reports a position every 2 seconds. Small GPS noise is added to the
+*reported* position only.
+
+Imperfect path-following (kept simple):
+  - Wind gusts push each drone off its planned path; the autopilot pulls it
+    back. Gust = a random wind velocity that wanders around zero (changes over
+    ~5 s); the off-path error grows from the gust and decays back towards the
+    path over ~3 s. The result is a smooth drift of a few metres, more on
+    windier days. One wind speed per simulation (2-10 m/s, light to moderate).
+  - Corner cutting: like a real autopilot, a drone switches to the next
+    waypoint once it is within a few metres of the current one, so gentle
+    corners are rounded slightly. It brakes to the corner speed by then.
+    Sharp corners, where it stops anyway, are flown to the point.
+  - Reported velocity includes the drift (a real GNSS reports ground velocity).
+
+Each filed route carries a declared corridor (default 30 m sideways, 20 m
+vertical; see skytrust/checks/route.py for where those numbers come from).
 
 No attacks here: this is the "honest" baseline traffic.
 
@@ -39,6 +54,21 @@ ACCEL_MS2 = 2.5                 # how fast drones speed up / slow down, m/s2
 SHARP_TURN_DEG = 60             # corners sharper than this: stop at the waypoint
 MIN_SPEED_MS = 0.3              # keep creeping so a stopping drone always arrives
 SUB_STEP_S = 0.1                # small time steps for smooth motion
+
+# Wind and path-following (see the module docstring)
+WIND_RANGE_MS = (2.0, 10.0)     # mean wind speed for the whole simulation
+GUST_FACTOR = 0.1               # std dev of the gust's effect on ground velocity: 10% of the
+                                # wind speed (the autopilot resists most of the gust itself)
+GUST_VERTICAL_RATIO = 0.3       # vertical gusts are weaker than horizontal ones
+GUST_TIME_S = 5.0               # how long a gust lasts (correlation time)
+CORRECTION_TIME_S = 3.0         # how fast the autopilot pulls back to the path
+ACCEPT_TIME_S = 1.0             # gentle corners: waypoint reached within 1 s of flight
+ACCEPT_MAX_M = 10.0             # ... at corner speed, but never more than 10 m away.
+                                # Sharp corners (stop) are flown to the point, as real missions do.
+
+# Declared corridor filed with every route (operator's operational volume)
+CORRIDOR_H_M = 30.0
+CORRIDOR_V_M = 20.0
 
 PATTERNS = ["delivery", "inspection", "survey"]
 
@@ -73,7 +103,8 @@ REPORT_COLUMNS = [
     "pattern",          # delivery / inspection / survey
 ]
 
-ROUTE_COLUMNS = ["icao24", "callsign", "route_id", "pattern", "seq", "latitude", "longitude", "altitude"]
+ROUTE_COLUMNS = ["icao24", "callsign", "route_id", "pattern", "seq", "latitude", "longitude", "altitude",
+                 "corridor_m", "corridor_v_m"]
 
 
 # --- Geometry -----------------------------------------------------------------
@@ -175,8 +206,11 @@ ROUTE_BUILDERS = {
 class Drone:
     """One drone: its fixed settings, its current mission, and where it is now."""
 
-    def __init__(self, number, rng):
+    def __init__(self, number, rng, gust_sigma=0.0):
         self.rng = rng
+        self.gust_sigma = gust_sigma          # m/s, horizontal gust strength
+        self.gust = [0.0, 0.0, 0.0]          # current gust velocity east/north/up, m/s
+        self.drift = [0.0, 0.0, 0.0]         # current offset from the planned path, m
         self.icao24 = f"~d{number:05d}"      # '~' = non-ICAO address, can't clash with real aircraft
         self.callsign = f"DRN{number:03d}"
         self.pattern = rng.choice(PATTERNS)
@@ -204,6 +238,7 @@ class Drone:
                 "route_id": self.route_id, "pattern": self.pattern, "seq": seq,
                 "latitude": round(lat, 6), "longitude": round(lon, 6),
                 "altitude": round(self.altitude, 1),
+                "corridor_m": CORRIDOR_H_M, "corridor_v_m": CORRIDOR_V_M,
             })
 
     def _corner_speeds(self):
@@ -239,12 +274,20 @@ class Drone:
             target = self.waypoints[self.next_wp]
             gap = distance_m(self.position, target)
             corner = self.corner_speeds[self.next_wp]
-            # Fastest speed from which we can still brake to the corner speed in time
-            desired = min(self.cruise, math.sqrt(corner ** 2 + 2 * ACCEL_MS2 * gap))
+            # Gentle corners are cut: switch to the next leg this far before the waypoint
+            accept = min(ACCEPT_MAX_M, corner * ACCEPT_TIME_S)
+            # Fastest speed from which we can still brake to the corner speed by the switch point
+            desired = min(self.cruise, math.sqrt(corner ** 2 + 2 * ACCEL_MS2 * max(0.0, gap - accept)))
             change = max(-ACCEL_MS2 * SUB_STEP_S, min(ACCEL_MS2 * SUB_STEP_S, desired - self.speed))
             self.speed = max(MIN_SPEED_MS, self.speed + change)
 
+            self._blow(SUB_STEP_S)
+
             move = self.speed * SUB_STEP_S
+            if accept > 0 and gap <= accept and self.next_wp < len(self.waypoints) - 1:
+                # Close enough: turn towards the next waypoint now (cuts the corner)
+                self.next_wp += 1
+                continue
             if move < gap:
                 frac = move / gap
                 self.heading = bearing_deg(self.position, target)
@@ -259,11 +302,36 @@ class Drone:
                 if self.next_wp >= len(self.waypoints):
                     self._new_mission()      # back at hub: start the next mission
 
+    def _blow(self, dt):
+        """One small step of wind gusts and autopilot correction, per axis.
+
+        gust:  wanders randomly around 0 (an Ornstein-Uhlenbeck process: pulled
+               back towards 0 over GUST_TIME_S, kicked by random noise, so its
+               std dev stays at sigma).
+        drift: moved by the gust, pulled back to the path over CORRECTION_TIME_S.
+        """
+        for axis in range(3):
+            sigma = self.gust_sigma * (GUST_VERTICAL_RATIO if axis == 2 else 1.0)
+            self.gust[axis] += (-self.gust[axis] / GUST_TIME_S * dt
+                                + sigma * math.sqrt(2 * dt / GUST_TIME_S) * self.rng.gauss(0, 1))
+            self.drift[axis] += (self.gust[axis] - self.drift[axis] / CORRECTION_TIME_S) * dt
+
+    def actual_position(self):
+        """Where the drone really is: planned path point + drift (no GPS noise)."""
+        lat, lon = offset(self.position[0], self.position[1], self.drift[0], self.drift[1])
+        return lat, lon, self.altitude + self.drift[2]
+
     def report(self, t):
         """Build one position report at unix time t, with GPS noise added."""
         rng = self.rng
-        lat, lon = offset(self.position[0], self.position[1],
-                          rng.gauss(0, GPS_NOISE_H_M), rng.gauss(0, GPS_NOISE_H_M))
+        true_lat, true_lon, true_alt = self.actual_position()
+        lat, lon = offset(true_lat, true_lon, rng.gauss(0, GPS_NOISE_H_M), rng.gauss(0, GPS_NOISE_H_M))
+        # Ground velocity = along the path + how fast the drift is changing
+        h = math.radians(self.heading)
+        ve = self.speed * math.sin(h) + self.gust[0] - self.drift[0] / CORRECTION_TIME_S
+        vn = self.speed * math.cos(h) + self.gust[1] - self.drift[1] / CORRECTION_TIME_S
+        ground_speed = math.hypot(ve, vn)
+        ground_track = math.degrees(math.atan2(ve, vn)) % 360
         t = round(t, 1)
         return {
             "poll_time": t,
@@ -277,11 +345,11 @@ class Drone:
             "latitude": round(lat, 6),
             "baro_altitude": None,
             "on_ground": False,
-            "velocity": round(max(0.0, self.speed + rng.gauss(0, SPEED_NOISE_MS)), 2),
-            "true_track": round((self.heading + rng.gauss(0, HEADING_NOISE_DEG)) % 360, 1),
-            "vertical_rate": 0.0,            # constant cruise altitude
+            "velocity": round(max(0.0, ground_speed + rng.gauss(0, SPEED_NOISE_MS)), 2),
+            "true_track": round((ground_track + rng.gauss(0, HEADING_NOISE_DEG)) % 360, 1),
+            "vertical_rate": round(self.gust[2] - self.drift[2] / CORRECTION_TIME_S, 2),  # drift only
             "sensors": None,
-            "geo_altitude": round(self.altitude + rng.gauss(0, GPS_NOISE_V_M), 1),
+            "geo_altitude": round(true_alt + rng.gauss(0, GPS_NOISE_V_M), 1),
             "squawk": None,
             "spi": False,
             "position_source": "sim_gnss",
@@ -293,8 +361,8 @@ class Drone:
 
 # --- Simulation ---------------------------------------------------------------
 
-def simulate(n_drones=10, duration_s=20 * 60, start_time=0.0, seed=42):
-    """Run the simulation.
+def simulate(n_drones=10, duration_s=20 * 60, start_time=0.0, seed=42, wind_ms=None):
+    """Run the simulation. wind_ms: mean wind speed (default: random in WIND_RANGE_MS).
 
     Returns (reports, routes):
       reports: list of position-report dicts (REPORT_COLUMNS), sorted by time
@@ -302,7 +370,10 @@ def simulate(n_drones=10, duration_s=20 * 60, start_time=0.0, seed=42):
     """
     rng = random.Random(seed)                # same seed -> same traffic
     reports = []
-    drones = [Drone(i + 1, rng) for i in range(n_drones)]
+    wind = rng.uniform(*WIND_RANGE_MS)       # always drawn, so the seed gives the same traffic
+    if wind_ms is not None:
+        wind = wind_ms
+    drones = [Drone(i + 1, rng, gust_sigma=GUST_FACTOR * wind) for i in range(n_drones)]
 
     for drone in drones:
         # Random start offset so drones don't all report at the same instant

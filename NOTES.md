@@ -472,3 +472,77 @@ recent level. An attacker who controls their transmit power can beat it:
 One receiver gives one equation; power is a free variable to the attacker.
 Several receivers at different spots (multilateration / rss ratios) remove
 that freedom: see Future work.
+
+## Simulator v3: wind gusts and imperfect path-following (2026-12-15)
+
+Before v3, drones flew exactly along their route lines (only 2 m GPS noise on
+reports), so any corridor width would show 0 false alarms and prove nothing.
+v3 adds, kept simple:
+- **Gusts:** a disturbance velocity per axis that wanders around 0 (std dev
+  10% of the wind speed, ~5 s long; vertical 30% of horizontal). The off-path
+  drift grows from it and the autopilot pulls back over ~3 s, so drift is
+  smooth. One wind speed per run, random 2-10 m/s or `--wind`.
+- **Corner cutting:** at gentle corners the drone switches to the next leg up
+  to 10 m early, having braked to the corner speed. Sharp corners (where it
+  stops) are flown to the point.
+- Reported velocity includes the drift.
+
+**First attempt was unphysical, and the dynamics check caught it:** gusts at 20%
+of wind speed lasting 3 s, and cutting sharp corners at speed, gave 236 honest
+reports over the 6 m/s2 drone limit (max 10.4 m/s2). A controlled multirotor
+resists most of a gust, and missions that stop at sharp corners don't cut
+them. Fixed as above. (Same lesson as v2's instant turns.)
+
+**Re-validated on v3** (40 drones, 60 min, seed 42, wind 10 m/s = the windiest
+the simulator allows):
+- dynamics: 0 false alarms; vector change max 5.61, p99.9 4.69 m/s2 (v2: 4.76).
+- kinematics: 0 false alarms on sim half B. Re-running the derivation rule on
+  v3 half A gives rel 0.315 (code 0.32) and heading 14.2 deg (code 14). Code
+  not changed; noted here.
+- route: see below.
+
+## Route check (drones) (2026-12-15)
+
+Check: `skytrust/checks/route.py`; validation: `evaluation/validate_route.py`;
+tests: `tests/test_route.py`.
+
+**Logic:** each filed route carries a **declared corridor** (the operator's
+operational volume), default **30 m sideways, 20 m vertical** from an error
+budget (GNSS error, gust drift, autopilot corner rounding, margin). The check
+enforces corridor + **GPS allowance (10 m / 15 m = 5 x GNSS std dev 2 m / 3 m)**
+on the reported position: sideways = shortest distance to the route line (any
+leg), vertical = distance from the route altitude there. **3 reports in a row
+outside** (6 s) -> SUSPICIOUS. No route_id, route not on file, or a route filed
+by another ID -> UNKNOWN; missing altitude -> sideways only.
+
+**Split-half on honest drones (v3, wind 10 m/s), by drone ID:**
+
+| | half A p99.9 | x 1.5 | half A max | half B max | limit |
+|---|---|---|---|---|---|
+| sideways | 11.0 m | 16.5 m | 14.8 m | 13.1 m | 40 m |
+| vertical | 10.0 m | 15.0 m | 12.6 m | 13.2 m | 35 m |
+
+**False alarms on held-out half B: 0 of 36,000 reports** (20 drones). The
+default has more than 2x headroom over the windiest honest drone. Sideways
+p99.9 by pattern: delivery 9.8, inspection 11.5, survey 10.0 m.
+
+**Detection:** no drone attacks yet (the drift-off-route attack comes with the
+Week 3 injector). Covered by unit tests: a gradual bend off the route (flagged
+on the 3rd report outside), wobbling inside the corridor, cut/overshot corners
+(ok), cutting an L-shaped corner diagonally (flagged), a single glitch (not
+flagged), vertical departure, missing route (unknown).
+
+**Limitations:**
+- **Flying the route backwards or skipping legs isn't detected:** the check
+  measures distance to the whole route line and ignores order and timing
+  (tested in `test_backwards_or_skipped_legs_not_detected`). Fixing it needs
+  progress tracking along the route and a filed schedule.
+- **Survey routes:** lines are 80 m apart, so the corridor covers most of the
+  survey area. There the check means "inside the area", and a fake position
+  on another line of the same survey passes.
+- **Own-GPS spoofing:** the autopilot follows the spoofed position, so the
+  reports stay on the route while the real drone drifts off. Needs an
+  independent position source (Remote ID / telecom).
+- **Only as strict as what was declared:** an operator who files a huge
+  corridor makes the check weak.
+- **Aircraft:** no flight plans in our data, so UNKNOWN for all aircraft.
