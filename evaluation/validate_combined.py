@@ -1,6 +1,5 @@
 """
-Evaluate the verdict combiner (all five checks together): the "rules only"
-baseline for the later ML comparison. Nothing is tuned here.
+Evaluate the verdict combiner (all eight checks together). Nothing is tuned here.
 
 Step 1: false alarms on legit half B (aircraft) and sim half B (drones), plus
         how the labels are spread (Trusted / Consistent / Unknown / Suspicious).
@@ -15,8 +14,11 @@ Every Mendeley result is reported twice: near-ground gate OFF (the default, main
 result) and ON (post-hoc rule, chosen after seeing half B; see NOTES.md).
 
 Usage (from the project root):
-    python evaluation/validate_combined.py
+    python evaluation/validate_combined.py                 # all steps
+    python evaluation/validate_combined.py --honest-only   # step 1 only, no attack rows
 """
+
+import sys
 
 import pandas as pd
 
@@ -25,7 +27,7 @@ from common import (LABELS, attack_events, load_latest_sim, load_mendeley, load_
 from skytrust.checks.route import load_routes
 from skytrust.combiner import Combiner
 
-CHECKS = ["movement", "dynamics", "kinematics", "rss", "route", "network"]
+CHECKS = ["movement", "dynamics", "kinematics", "rss", "route", "network", "timestamp", "duplicate_id"]
 COL = {c: f"{c}_verdict" for c in CHECKS}     # 'rss' is already a data column
 GATE = {"off (main)": None, "on (post-hoc)": {"near_ground_gate": True}}
 
@@ -128,6 +130,8 @@ def main():
     print(f"drones ({sim_name}, with rss and the network feed):")
     false_alarms(run(sim[sim.icao24.isin(sim_b)], "time_position", routes=routes, network=network),
                  f"sim half B ({len(sim_b)} drones)", "time_position")
+    if "--honest-only" in sys.argv:
+        return
 
     for gate, cfg in GATE.items():
         print("\n" + "=" * 70 + f"\nSTEP 2+3: attacks, full stream, gate {gate}\n" + "=" * 70)

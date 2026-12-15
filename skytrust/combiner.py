@@ -48,6 +48,7 @@ See NOTES.md.
 from dataclasses import dataclass, field
 from enum import Enum
 
+from skytrust.checks.duplicate_id import DuplicateIdCheck
 from skytrust.checks.dynamics import DynamicsCheck
 from skytrust.checks.kinematics import KinematicsCheck
 from skytrust.checks.movement import MovementCheck
@@ -55,6 +56,7 @@ from skytrust.checks.network import NetworkCheck
 from skytrust.checks.result import Verdict
 from skytrust.checks.route import RouteCheck
 from skytrust.checks.rss import RssCheck
+from skytrust.checks.timestamp import TimestampCheck
 from skytrust.checks.util import is_missing
 from skytrust.recovery import MAX_AGE_S, continues, snapshot
 
@@ -119,11 +121,13 @@ def _report_time(report):
 
 
 class Combiner:
-    """Runs every check on each report (in time order) and keeps a label per aircraft."""
+    """Runs every check on each report (in ARRIVAL order) and keeps a label per aircraft.
+    Timestamp and duplicate-ID flags are never discounted by recovery (not transition checks)."""
 
     def __init__(self, routes=None, rss_config=None, network=(), recovery=False):
         self.checks = [MovementCheck(), DynamicsCheck(), KinematicsCheck(),
-                       RssCheck(rss_config), RouteCheck(routes or {}), NetworkCheck(network)]
+                       RssCheck(rss_config), RouteCheck(routes or {}), NetworkCheck(network),
+                       TimestampCheck(), DuplicateIdCheck()]
         self.recovery = recovery
         self.latest = {}              # icao24 -> Decision
         self.last_good = {}           # icao24 -> Snapshot of the last non-suspicious report
