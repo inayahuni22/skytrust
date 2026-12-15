@@ -40,7 +40,7 @@ def main():
     parser.add_argument("--drones", type=int, default=64)
     parser.add_argument("--minutes", type=float, default=60)
     parser.add_argument("--per-kind", type=int, default=8, help="events per attack type")
-    parser.add_argument("--kinds", default=",".join(attacks.ROGUE + attacks.EXTERNAL))
+    parser.add_argument("--kinds", default=",".join(attacks.ALL_TYPES))
     args = parser.parse_args()
     if args.seed < ATTACK_SEED_MIN:
         raise SystemExit(f"attack runs need a seed >= {ATTACK_SEED_MIN} (lower seeds are honest threshold data)")
@@ -51,7 +51,7 @@ def main():
     rng = random.Random(args.seed * 7919)           # attack plan: separate stream from the traffic
     icaos = [f"~d{i + 1:05d}" for i in range(args.drones)]
     plan = attacks.plan_attacks(rng, icaos, kinds, args.per_kind, start, duration)
-    run = simulate(args.drones, duration, start, args.seed)
+    run = simulate(args.drones, duration, start, args.seed, hooks=attacks.gps_spoof_hooks(plan))
     attacks.inject(run, plan, rng)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")

@@ -75,6 +75,13 @@ ACCEPT_TIME_S = 1.0             # gentle corners: waypoint reached within 1 s of
 ACCEPT_MAX_M = 10.0             # ... at corner speed, but never more than 10 m away.
                                 # Sharp corners (stop) are flown to the point, as real missions do.
 
+# GPS spoofing (attack 6, driven by skytrust/sim/attacks.py through simulate(hooks=...)).
+# While spoofed, the drone's GNSS reads true position + spoof offset; the autopilot
+# keeps that FAKE fix on the route, so the real drone ends up off the route by the
+# offset. When the spoofer stops, the GNSS is right again and the autopilot flies
+# back to the route at RETURN_SPEED_MS.
+RETURN_SPEED_MS = 3.0
+
 # Declared corridor filed with every route (operator's operational volume)
 CORRIDOR_H_M = 30.0
 CORRIDOR_V_M = 20.0
@@ -228,6 +235,9 @@ class Drone:
         self.gust = [0.0, 0.0, 0.0]          # current gust velocity east/north/up, m/s
         self.drift = [0.0, 0.0, 0.0]         # current offset from the planned path, m
         self.radio = Transmitter(rng)        # its Remote ID transmitter (power offset, shadowing)
+        self.spoof = [0.0, 0.0]              # GNSS error forced by a spoofer, east/north m
+        self.displacement = [0.0, 0.0]       # true position minus where the autopilot thinks it is
+        self.return_rate = [0.0, 0.0]        # m/s, flying back to the route after a spoof
         self.n_msgs = 0
         self.icao24 = f"~d{number:05d}"      # '~' = non-ICAO address, can't clash with real aircraft
         self.callsign = f"DRN{number:03d}"
@@ -300,6 +310,7 @@ class Drone:
             self.speed = max(MIN_SPEED_MS, self.speed + change)
 
             self._blow(SUB_STEP_S)
+            self._return_to_path(SUB_STEP_S)
 
             move = self.speed * SUB_STEP_S
             if accept > 0 and gap <= accept and self.next_wp < len(self.waypoints) - 1:
@@ -334,10 +345,27 @@ class Drone:
                                 + sigma * math.sqrt(2 * dt / GUST_TIME_S) * self.rng.gauss(0, 1))
             self.drift[axis] += (self.gust[axis] - self.drift[axis] / CORRECTION_TIME_S) * dt
 
+    def _return_to_path(self, dt):
+        """After a GPS spoof: fly the leftover displacement back to the path."""
+        if any(self.spoof) or not any(self.displacement):
+            self.return_rate = [0.0, 0.0]
+            return
+        left = math.hypot(*self.displacement)
+        step = min(left, RETURN_SPEED_MS * dt)
+        self.return_rate = [-RETURN_SPEED_MS * d / left for d in self.displacement]
+        self.displacement = [d * (1 - step / left) for d in self.displacement]
+
     def actual_position(self):
-        """Where the drone really is: planned path point + drift (no GPS noise)."""
-        lat, lon = offset(self.position[0], self.position[1], self.drift[0], self.drift[1])
+        """Where the drone really is: planned path point + drift (+ spoof displacement)."""
+        lat, lon = offset(self.position[0], self.position[1],
+                          self.drift[0] + self.displacement[0], self.drift[1] + self.displacement[1])
         return lat, lon, self.altitude + self.drift[2]
+
+    def perceived_position(self):
+        """What the drone's GNSS says (= actual unless spoofed), before receiver noise."""
+        lat, lon, alt = self.actual_position()
+        lat, lon = offset(lat, lon, self.spoof[0], self.spoof[1])
+        return lat, lon, alt
 
     def report(self, t):
         """One position report at unix time t (GPS noise added), and its ground truth."""
@@ -346,11 +374,14 @@ class Drone:
         receiver_id, rss = self.radio.receive(rng, t, true_lat, true_lon, true_alt)
         self.n_msgs += 1
         msg_id = f"{self.icao24}-{self.n_msgs:06d}"
-        lat, lon = offset(true_lat, true_lon, rng.gauss(0, GPS_NOISE_H_M), rng.gauss(0, GPS_NOISE_H_M))
-        # Ground velocity = along the path + how fast the drift is changing
+        gnss_lat, gnss_lon, _ = self.perceived_position()
+        lat, lon = offset(gnss_lat, gnss_lon, rng.gauss(0, GPS_NOISE_H_M), rng.gauss(0, GPS_NOISE_H_M))
+        # Ground velocity as the GNSS sees it: along the path + drift change (+ flying
+        # back after a spoof). A spoofer drags the fix smoothly, so while spoofed
+        # the reported velocity is the autopilot's own, consistent with the fake fix.
         h = math.radians(self.heading)
-        ve = self.speed * math.sin(h) + self.gust[0] - self.drift[0] / CORRECTION_TIME_S
-        vn = self.speed * math.cos(h) + self.gust[1] - self.drift[1] / CORRECTION_TIME_S
+        ve = self.speed * math.sin(h) + self.gust[0] - self.drift[0] / CORRECTION_TIME_S + self.return_rate[0]
+        vn = self.speed * math.cos(h) + self.gust[1] - self.drift[1] / CORRECTION_TIME_S + self.return_rate[1]
         ground_speed = math.hypot(ve, vn)
         ground_track = math.degrees(math.atan2(ve, vn)) % 360
         t = round(t, 1)

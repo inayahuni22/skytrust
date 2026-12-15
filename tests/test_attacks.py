@@ -91,3 +91,27 @@ def test_replay_keeps_or_restamps_old_timestamps(base):
     assert s and all(r["time"] - r["time_position"] == pytest.approx(120.5) for r in s)
     assert f and all(r["time"] == r["time_position"] for r in f)
     assert [r["time"] for r in stale.reports] == sorted(r["time"] for r in stale.reports)   # arrival order
+
+
+def test_gps_spoof_moves_the_real_drone_but_not_its_reports():
+    plan = [spec("gps_spoof", {"rate_ms": 2.0, "bearing_deg": 90.0}, start=400.0, end=500.0)]
+    honest = simulate(n_drones=4, duration_s=20 * 60, start_time=0.0, seed=1234)
+    run = simulate(n_drones=4, duration_s=20 * 60, start_time=0.0, seed=1234,
+                   hooks=attacks.gps_spoof_hooks(plan))
+    attacks.inject(run, plan, random.Random(1))
+    truth = {t["msg_id"]: t for t in run.truth}
+    h = {r["msg_id"]: r for r in honest.reports}
+    late = [r for r in run.reports if r["icao24"] == "~d00001" and 480 <= r["time"] < 500]
+    for r in late:
+        t = truth[r["msg_id"]]
+        real = {"latitude": t["true_lat"], "longitude": t["true_lon"]}
+        assert dist_m(r, real) > 140                         # ~2 m/s x 80-100 s: reports are not where it is
+        assert dist_m(r, h[r["msg_id"]]) < 15                 # ...but match the honest reports (on route)
+        assert t["injected"] and t["attack_id"] == "A001"
+    # The independent feed follows the REAL drone
+    fix = next(f for f in run.network if f["icao24"] == "~d00001" and 490 <= f["time"] < 500)
+    real = next(t for t in run.truth if t["icao24"] == "~d00001" and abs(t["time"] - fix["time"]) < 1.1)
+    assert dist_m(fix, {"latitude": real["true_lat"], "longitude": real["true_lon"]}) < 250
+    # Other drones are untouched (no extra randomness): identical to the honest run
+    other = [r for r in run.reports if r["icao24"] == "~d00002"]
+    assert all(r["latitude"] == h[r["msg_id"]]["latitude"] for r in other)

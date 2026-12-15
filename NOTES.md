@@ -845,3 +845,20 @@ so streams are ordered by arrival, not by what the message claims.
 A smoke-test run (seed 1001, 40 events) checked that the injector works. It was
 deleted without running any check on it. **The evaluation uses fresh seeds
 after the predictions are pre-registered.**
+
+## Week 3 step 4: GPS spoof inside the simulator (attack 6) (2026-12-15)
+
+A spoofer drags the drone's GNSS fix at **0.3-2 m/s** in a fixed direction
+(slow, as real spoofers do, to avoid jumps), for 60-300 s. The autopilot keeps
+the *fake* fix on the route, so the **real drone leaves the route while its
+reports stay on it**, smooth and self-consistent (reported velocity is the
+autopilot's own). When the spoofer stops, the GNSS is right again: the reports
+show the drone off route, and it flies back at 3 m/s. The drone transmits
+honestly from its true position, so **rss and network see the truth**.
+
+Implemented with per-drone hooks into `simulate()` (`attacks.gps_spoof_hooks`).
+Messages sent while spoofed are labelled injected; the return flight after it
+is honest (the route check may flag it: the same "which side is real" problem).
+Test: reports within 15 m of the honest run while the real drone is 140+ m
+away; network fixes follow the real drone. **Honest runs are unchanged:** the
+s42 threshold run regenerates identically (72,000 reports, all fields equal).

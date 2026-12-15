@@ -12,8 +12,11 @@ Who transmits matters for the independent sources:
   - EXTERNAL ATTACKER (attacks 4-5): a ground transmitter at a fixed spot with
     its own power. It can't silence the real drone, so its messages are ADDED
     alongside the real ones. It isn't the registered modem: no network fix.
-  - GPS SPOOF (attack 6): happens inside the simulator (the autopilot follows
-    the fake fix), see skytrust/sim/drones.py and plan below.
+  - GPS SPOOF (attack 6): happens INSIDE the simulator. A spoofer drags the
+    drone's GNSS fix; the autopilot keeps the fake fix on the route, so the real
+    drone leaves the route while its reports stay on it. The drone transmits
+    honestly from its true position (rss, network see the truth). Needs the
+    hooks from gps_spoof_hooks() passed to simulate().
 
 Attacks and parameters (drawn from fixed ranges, never chosen by what the
 checks catch; the ranges include gentle cases below some thresholds on purpose):
@@ -25,6 +28,8 @@ checks catch; the ranges include gentle cases below some thresholds on purpose):
                     300-3000 m, interleaved 1 s after each real message
   5 replay          attacker re-broadcasts the victim's messages from 30-600 s
                     earlier, either re-stamped to now or with the old timestamps
+  6 gps_spoof       fix dragged at 0.3-2 m/s in a fixed direction (slow, as real
+                    spoofers do, to avoid jumps); afterwards the drone flies back
 Every event lasts 60-300 s and starts at least 300 s into the run.
 """
 
@@ -179,6 +184,26 @@ def _truth_injected(msg, spec, site):
             "attack_id": spec["attack_id"], "injected": True}
 
 
+def gps_spoof_hooks(plan):
+    """{icao24: hook(drone, t)} for simulate(): sets the spoof offset each second."""
+    hooks = {}
+    for spec in plan:
+        if spec["type"] != "gps_spoof":
+            continue
+        p = spec["params"]
+        b = math.radians(p["bearing_deg"])
+
+        def hook(drone, t, spec=spec, p=p, b=b):
+            if spec["start"] <= t < spec["end"]:
+                d = p["rate_ms"] * (t - spec["start"])
+                drone.spoof = [d * math.sin(b), d * math.cos(b)]
+                drone.displacement = [-drone.spoof[0], -drone.spoof[1]]   # autopilot keeps the FAKE fix on route
+            elif t >= spec["end"] and any(drone.spoof):
+                drone.spoof = [0.0, 0.0]                                   # spoofer off: drone flies back
+        hooks[spec["icao24"]] = hook
+    return hooks
+
+
 def inject(run, plan, rng):
     """Apply a plan of rogue and external attacks to a SimRun in place. Adds an
     arrival-time column 'time' (replays can carry old timestamps)."""
@@ -187,7 +212,12 @@ def inject(run, plan, rng):
     truth = {t["msg_id"]: t for t in run.truth}
     added = []
     for spec in plan:
-        if spec["type"] in ROGUE:
+        if spec["type"] == "gps_spoof":
+            # Already flown by the simulator; label the messages sent while spoofed
+            for r in run.reports:
+                if r["icao24"] == spec["icao24"] and spec["start"] <= r["time"] < spec["end"]:
+                    truth[r["msg_id"]].update(attack_id=spec["attack_id"], injected=True)
+        elif spec["type"] in ROGUE:
             apply_rogue(spec, run.reports, truth)
         elif spec["type"] == "clone":
             added += add_clone(spec, rng, run.reports, truth)
