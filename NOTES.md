@@ -597,3 +597,89 @@ The 16th path modification is a1452b, the doubtful low-and-close rss catch
 **Mixed stream:** 371 legit rows flagged (gate on: 345), **339 on attacked
 aircraft** (the real track after an attack ends, all checks together), 32 on
 others (gate on: 6). The 339 are the target for the "which side is real" step.
+
+## Which side is real (recovery step): built, measured, OFF by default (2026-12-15)
+
+Code: `skytrust/recovery.py` + `Combiner(recovery=True)`; tolerances:
+`evaluation/fit_recovery.py`; evaluation: `evaluation/validate_combined.py`
+(step 2+3); tests: `tests/test_recovery.py`.
+
+**Design (agreed before coding):** when an aircraft turns suspicious at T1, an
+episode opens with the last non-suspicious report as the anchor (not updated
+while open). A later report closes it only if **every available test passes**:
+position within tolerance of the anchor projected in a straight line, speed
+within tolerance, rss residual within 5.5 dB of the anchor's baseline. On close,
+an episode record says "reports T1-T2 were not this aircraft", and only
+**movement, dynamics, kinematics** flags are set aside; **RSS and route flags are
+never discounted**. Past decisions are not rewritten.
+
+**Tolerances, legit half A / honest-sim half A** (straight-line projection error
+and speed change, p99.9 x 1.5 per time gap). Cap rule fixed before any attack
+result: expire at 300 s or when the position tolerance exceeds 5 km.
+
+| gap | aircraft position / speed | drone position / speed |
+|---|---|---|
+| 0-10 s | 500 m / 25 m/s | 145 m / 25 m/s |
+| 10-30 s | 2,800 m / 34 m/s | 880 m / 27 m/s |
+| 30-60 s | ~~8,500 m~~ (over 5 km) | 2,340 m / 26 m/s |
+| 60-120 s | ~~26,600 m~~ | 4,555 m / 26 m/s |
+| 120-300 s | ~~101,100 m~~ | ~~10,750 m~~ |
+| **cap** | **30 s** | **120 s** |
+
+These aircraft turn a lot (New York approaches): straight-line projection is
+off by p99.9 5.6 km after 30-60 s. Half B: 99.955% of honest aircraft pairs
+within 30 s pass (4 fail), drones 100%. The 0-10 s group was added before any
+attack result, so short gaps get a tighter tolerance than 10-30 s.
+
+**Two bugs found by the evaluation, fixed (rule and numbers unchanged):**
+1. A stale (re-sent) position was treated as "still on track" without the
+   speed/signal tests. Dataset velocity-drift rows often re-send an old position
+   with a new fake velocity. Now a stale position is no evidence (fails).
+2. The cap was measured on position time, which stands still on stale
+   positions, so recovery ran for minutes. Now measured on receive time.
+With the bugs: 66 attack rows wrongly cleared, 34 real rows cleared. All 34 were
+bug artefacts.
+
+**Result, full stream (gate off; gate on identical for these lines):**
+- **Attack rows wrongly cleared: 12.**
+- **Attack events lost: 0.**
+- Real-track rows on attacked aircraft cleared: **0 of 339**.
+- Episodes: 14 closed, 135 expired.
+
+Every wrongly cleared row: anchor -> cleared row, distance from projection,
+discounted flag:
+
+| aircraft | attack | after anchor | off projection | set aside |
+|---|---|---|---|---|
+| a059e3 | path modification | 20 s | 502 m | dynamics |
+| a365f8 | velocity drift | 20 s | 416 m | kinematics |
+| a365f8 | velocity drift | 10 s | 103 m | kinematics |
+| a20120 | velocity drift | 20 s | 64 m | kinematics |
+| a2f710 | velocity drift | 12 s | 1,251 m | kinematics |
+| a24720 | velocity drift | 11 s | 1,288 m | kinematics |
+| a07dc8 | path modification | 25 s | 231 m | dynamics |
+| a389eb | velocity drift | 29 s | 160 m | movement |
+| a389eb | velocity drift | 22 s | 267 m | movement |
+| a389eb | velocity drift | 10 s | 5 m | movement |
+| a38285 | velocity drift | 15 s | 1,053 m | movement |
+| a13ff1 | velocity drift | 14 s | 392 m | kinematics |
+
+**Why:** in its first 10-30 s an attack hasn't moved away from the real track
+yet (the generator starts the fake from the real position), so its reports pass
+the "continues the anchor track" test. The flag that caught it was about
+*velocity* (kinematics/dynamics) or a small jump, and that flag is exactly what
+got set aside. **Being on the pre-attack track does not prove a report is real
+when the attack is in the velocity fields.** And it can't help either: every
+real return here comes after the 30 s aircraft cap, so it clears nothing real.
+
+**Decision:** `Combiner(recovery=False)` is the default. Wrongly clearing an
+attack is worse than a real aircraft staying flagged. The 339 real-track rows
+stay flagged; the "which side is real" problem is open. Drones (120 s cap) may
+behave differently, but there are no drone attacks until the Week 3 injector.
+
+**Limitation: poisoned anchor.** The anchor is the last report before the first
+*flag*, not before the attack started. An attack that starts gently (below every
+check's threshold) and is flagged only later has a fake anchor. A "return" to it
+would clear fake reports while the real aircraft stays flagged. Nothing in the
+design can detect this from one aircraft's own reports; only an independent
+source (rss baseline from before the attack, Remote ID) could.

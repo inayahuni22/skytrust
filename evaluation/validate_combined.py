@@ -6,8 +6,10 @@ Step 1: false alarms on legit half B (aircraft) and sim half B (drones), plus
         how the labels are spread (Trusted / Consistent / Unknown / Suspicious).
 Step 2: attacks in the full Mendeley stream, per event: combined vs each check,
         detection delay.
-Step 3: legit rows flagged in the mixed stream (the real track after an attack
-        ends: what the planned "which side is real" step should clear).
+Step 3: "which side is real" (recovery), same stream run with it OFF and ON.
+        Leads with what must be 0: attack rows wrongly cleared, and attack
+        events lost (caught without recovery, missed with it); every case is
+        listed. Then: legit rows on attacked aircraft cleared.
 
 Every Mendeley result is reported twice: near-ground gate OFF (the default, main
 result) and ON (post-hoc rule, chosen after seeing half B; see NOTES.md).
@@ -32,6 +34,7 @@ def run(df, sort_col, **kwargs):
     """Run the combiner over df in time order; one column per check plus the combined label."""
     d = df.sort_values([sort_col], kind="stable")
     comb = Combiner(**kwargs)
+    run.last = comb
     rows = []
     for rep in d.to_dict("records"):
         dec = comb.process(rep)
@@ -54,6 +57,40 @@ def false_alarms(res, name, time_col):
     print(f"    suspicious: {len(fl)} rows = {stretches(res, time_col)} stretches on "
           f"{fl.icao24.nunique()} of {res.icao24.nunique()} IDs; by check: "
           + ", ".join(f"{c} {(fl[COL[c]] == 'suspicious').sum()}" for c in CHECKS))
+
+
+def caught_events(res):
+    out = {}
+    for label in (1, 2, 3):
+        ev = attack_events(res, label)
+        out.update((ev.event[ev.combined == "suspicious"]).drop_duplicates().map(lambda e: (e, label)).tolist())
+    return out
+
+
+def recovery_effect(df, cfg):
+    """Compare the same stream without and with recovery; list every attack row/event it lost."""
+    base = run(df, "time", rss_config=cfg, recovery=False)
+    rec = run(df, "time", rss_config=cfg, recovery=True)
+    episodes = run.last.episodes
+    was, now = base.combined == "suspicious", rec.combined.reindex(base.index) == "suspicious"
+    wrong = base[(base.label > 0) & was & ~now]
+    print(f"ATTACK ROWS WRONGLY CLEARED: {len(wrong)}")
+    for idx, r in wrong.iterrows():
+        print(f"    {r.icao24} t={r.time:.0f} {LABELS[r.label]}: {rec.loc[idx, 'reason'][:160]}")
+    before, after = caught_events(base), caught_events(rec)
+    lost = sorted(set(before) - set(after))
+    print(f"ATTACK EVENTS LOST: {len(lost)}")
+    for e in lost:
+        print(f"    {e} ({LABELS[before[e]]})")
+    legit_att = base[(base.label == 0) & base.icao24.isin(set(base[base.label > 0].icao24))]
+    cleared = (was & ~now).loc[legit_att.index]
+    print(f"legit rows on attacked aircraft flagged: {was.loc[legit_att.index].sum()} -> "
+          f"{now.loc[legit_att.index].sum()} (cleared {cleared.sum()})")
+    other = base[(base.label == 0) & ~base.index.isin(legit_att.index)]
+    print(f"legit rows on other aircraft flagged: {was.loc[other.index].sum()} -> {now.loc[other.index].sum()}")
+    status = pd.Series([e["status"] for e in episodes]).value_counts().to_dict()
+    print(f"episodes: {status}")
+    return rec
 
 
 def per_event(res):
@@ -93,7 +130,8 @@ def main():
 
     for gate, cfg in GATE.items():
         print("\n" + "=" * 70 + f"\nSTEP 2+3: attacks, full stream, gate {gate}\n" + "=" * 70)
-        res = run(df, "time", rss_config=cfg)
+        res = recovery_effect(df, cfg)
+        print("\nper event, recovery on:")
         print(per_event(res).to_string(index=False))
         fl = res[(res.label == 0) & (res.combined == "suspicious")]
         attacked = set(res[res.label > 0].icao24)

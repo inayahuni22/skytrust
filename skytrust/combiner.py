@@ -22,9 +22,28 @@ Per aircraft over time: the label is the latest report's label. No report for
 60 s -> UNKNOWN ("lost contact"). The combiner adds no hold of its own; the
 checks have theirs (movement's 60 s sticky window, RSS's frozen baseline).
 
-Not here yet: deciding which side of a discontinuity is the real aircraft
-(NOTES.md, 2026-12-12). Until then, the real track is still flagged for a while
-when an attack ends.
+Which side is real (NOTES.md, 2026-12-12): every check also flags the REAL
+aircraft when an attack ends, because the return from the fake track is itself
+a jump. So:
+  1. When an aircraft turns suspicious at T1, an EPISODE opens; its anchor is the
+     last non-suspicious report before T1. While it is open the anchor is not
+     updated (mid-attack reports may look fine but be fake).
+  2. Each later report is tested: does it continue the anchor track? (position,
+     speed and signal; all available tests must pass, see recovery.py)
+  3. If it does, and no RSS or route flag is up, the episode closes: an episode
+     record says "reports from T1 to T2 were not this aircraft", and this
+     report's movement/dynamics/kinematics flags are DISCOUNTED (they are the
+     jump back). RSS and route flags are never discounted.
+  4. Recovering: the next reports keep being discounted while each continues
+     the previous recovered report's track, until the episode cap passes.
+  5. Episodes expire at the cap (aircraft 30 s, drones 120 s): nothing cleared.
+Past decisions are never rewritten; the episode record is separate.
+
+OFF BY DEFAULT (recovery=False). On the Mendeley stream it cleared 0 of the 339
+real-track rows (every real return comes after the 30 s aircraft cap) and
+wrongly cleared 12 attack rows: in its first 10-30 s a velocity attack is still
+on the real track, so "back on track" discounted the very flag that caught it.
+See NOTES.md.
 """
 
 from dataclasses import dataclass, field
@@ -37,8 +56,10 @@ from skytrust.checks.result import Verdict
 from skytrust.checks.route import RouteCheck
 from skytrust.checks.rss import RssCheck
 from skytrust.checks.util import is_missing
+from skytrust.recovery import MAX_AGE_S, continues, snapshot
 
 INDEPENDENT_CHECKS = {"rss", "remote_id"}   # evidence the sender does not control
+TRANSITION_CHECKS = {"movement", "dynamics", "kinematics"}   # may be discounted after a return
 MIN_OK = 2
 LOST_CONTACT_S = 60.0
 
@@ -64,6 +85,8 @@ class Decision:
     reasons: list                     # plain-English lines, "check: reason"
     results: dict = field(default_factory=dict)    # check name -> CheckResult
     time: float = None
+    discounted: list = field(default_factory=list)  # checks whose flags were set aside
+    episode: dict = None              # episode record closed by this report, if any
 
     @property
     def display(self):
@@ -97,20 +120,93 @@ def _report_time(report):
 class Combiner:
     """Runs every check on each report (in time order) and keeps a label per aircraft."""
 
-    def __init__(self, routes=None, rss_config=None):
+    def __init__(self, routes=None, rss_config=None, recovery=False):
         self.checks = [MovementCheck(), DynamicsCheck(), KinematicsCheck(),
                        RssCheck(rss_config), RouteCheck(routes or {})]
+        self.recovery = recovery
         self.latest = {}              # icao24 -> Decision
+        self.last_good = {}           # icao24 -> Snapshot of the last non-suspicious report
+        self.open = {}                # icao24 -> open episode (dict)
+        self.recovering = {}          # icao24 -> {"ref": Snapshot, "since": t, "episode": record}
+        self.episodes = []            # all episode records (closed or expired)
 
     def process(self, report):
+        icao = report.get("icao24")
         results = {}
         for check in self.checks:
             r = check.check(report)
             results[r.check] = r
         label, reasons = combine(results)
         decision = Decision(label, reasons, results, _report_time(report))
-        self.latest[report.get("icao24")] = decision
+        if self.recovery:
+            self._which_side(icao, snapshot(report, results, decision.time), decision)
+        self.latest[icao] = decision
         return decision
+
+    # -- which side is real ------------------------------------------------------
+
+    def _which_side(self, icao, snap, decision):
+        flagged = {r.check for r in decision.results.values() if r.verdict == Verdict.SUSPICIOUS}
+        blocked = bool(flagged - TRANSITION_CHECKS)        # rss or route flag: never cleared
+        ep, rec = self.open.get(icao), self.recovering.get(icao)
+
+        # Expire what is past its cap. Measured on the receive clock: position times
+        # can stand still (stale positions) while new messages keep arriving.
+        now = snap.rx
+        if ep and now is not None and now - ep["anchor"].rx > MAX_AGE_S[ep["anchor"].vehicle]:
+            ep.update(status="expired", end=None)
+            self.episodes.append(ep)
+            del self.open[icao]
+            ep = None
+        if rec and now is not None and now - rec["since"] > MAX_AGE_S[rec["ref"].vehicle]:
+            del self.recovering[icao]
+            rec = None
+
+        if rec:
+            ok, detail = continues(rec["ref"], snap)     # a stale position fails: no new evidence
+            if ok and not blocked:
+                rec["ref"] = snap
+                self._discount(decision, flagged, rec["episode"], detail)
+            else:
+                del self.recovering[icao]
+        elif ep:
+            ok, detail = continues(ep["anchor"], snap)
+            if ok and not blocked:
+                del self.open[icao]
+                ep.update(status="closed", end=snap.t,
+                          summary=f"reports from t={ep['start']:.0f} to t={snap.t:.0f} were not this "
+                                  f"aircraft: it returned to the track it had before ({detail})")
+                self.episodes.append(ep)
+                self.recovering[icao] = {"ref": snap, "since": now, "episode": ep}
+                decision.episode = ep
+                self._discount(decision, flagged, ep, detail)
+            else:
+                ep["reports"] += 1
+
+        if decision.label == Label.SUSPICIOUS:
+            anchor = self.last_good.get(icao)
+            fresh = (anchor is not None and now is not None and anchor.rx is not None
+                     and now - anchor.rx <= MAX_AGE_S[anchor.vehicle])
+            if icao not in self.open and icao not in self.recovering and fresh:
+                # (an anchor already past the cap could never be returned to: no episode)
+                self.open[icao] = {"icao24": icao, "anchor": self.last_good[icao], "start": snap.t,
+                                   "onset_checks": sorted(flagged), "reports": 1, "status": "open"}
+        elif icao not in self.open:
+            self.last_good[icao] = snap
+
+    @staticmethod
+    def _discount(decision, flagged, episode, detail):
+        """Set aside movement/dynamics/kinematics flags: they are the jump back."""
+        gone = sorted(flagged & TRANSITION_CHECKS)
+        if not gone:
+            return
+        rest = {k: r for k, r in decision.results.items() if k not in gone}
+        label, reasons = combine(rest)
+        decision.label = label
+        decision.discounted = gone
+        decision.reasons = ([f"returned to the track it had before t={episode['start']:.0f} ({detail}); "
+                             f"set aside {', '.join(gone)}: the jump back from the anomalous segment"]
+                            + reasons)
 
     def status(self, icao, now):
         """The aircraft's current label at time `now`."""
