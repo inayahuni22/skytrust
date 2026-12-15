@@ -9,8 +9,7 @@ The combiner reduces those to one label:
                velocity drifts only the RSS check sees), so requiring two to
                agree would throw real detections away.
   TRUSTED      none suspicious, at least 2 checks OK, AND an independent source
-               (rss, or the simulated Remote ID feed when it exists) is among
-               them. Independent = evidence the sender doesn't control.
+               (rss, or the simulated network position) is among them. Independent = evidence the sender doesn't control.
   TRUSTED (consistent, not independently verified)
                none suspicious, at least 2 checks OK, but no independent source
                OK. The report is self-consistent and physically possible, but a
@@ -52,13 +51,15 @@ from enum import Enum
 from skytrust.checks.dynamics import DynamicsCheck
 from skytrust.checks.kinematics import KinematicsCheck
 from skytrust.checks.movement import MovementCheck
+from skytrust.checks.network import NetworkCheck
 from skytrust.checks.result import Verdict
 from skytrust.checks.route import RouteCheck
 from skytrust.checks.rss import RssCheck
 from skytrust.checks.util import is_missing
 from skytrust.recovery import MAX_AGE_S, continues, snapshot
 
-INDEPENDENT_CHECKS = {"rss", "remote_id"}   # evidence the sender does not control
+INDEPENDENT_CHECKS = {"rss", "network"}     # evidence the sender does not control
+# (Remote ID is the drone's OWN claim, not independent: see skytrust/sim/radio.py)
 TRANSITION_CHECKS = {"movement", "dynamics", "kinematics"}   # may be discounted after a return
 MIN_OK = 2
 LOST_CONTACT_S = 60.0
@@ -120,9 +121,9 @@ def _report_time(report):
 class Combiner:
     """Runs every check on each report (in time order) and keeps a label per aircraft."""
 
-    def __init__(self, routes=None, rss_config=None, recovery=False):
+    def __init__(self, routes=None, rss_config=None, network=(), recovery=False):
         self.checks = [MovementCheck(), DynamicsCheck(), KinematicsCheck(),
-                       RssCheck(rss_config), RouteCheck(routes or {})]
+                       RssCheck(rss_config), RouteCheck(routes or {}), NetworkCheck(network)]
         self.recovery = recovery
         self.latest = {}              # icao24 -> Decision
         self.last_good = {}           # icao24 -> Snapshot of the last non-suspicious report

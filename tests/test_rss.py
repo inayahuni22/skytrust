@@ -106,3 +106,27 @@ def test_near_ground_gate_off_by_default_and_unknown_when_on():
     gated = run(reports, {"near_ground_gate": True})
     assert all(r.verdict == Verdict.UNKNOWN for r in gated)
     assert "signal model unreliable" in gated[5].reason
+
+
+def test_named_receivers_use_their_own_curve_and_baseline():
+    rx = {"RXA": {"lat": 25.135, "lon": 55.230, "alt": 10.0, "slope": -25.0, "intercept": -15.0,
+                  "step_tol_db": 9.0}}
+
+    def drone(t, offset_db, receiver="RXA"):
+        lat, lon, alt = 25.140, 55.230, 60.0                     # ~560 m north of RXA
+        d = rss_model.slant_range_m(lat, lon, alt, 25.135, 55.230, 10.0)
+        rss = float(rss_model.expected_rss(d, -25.0, -15.0)) + offset_db + 0.01 * (t % 7)
+        return {"icao24": "~d00001", "last_contact": t, "time_position": t, "latitude": lat, "longitude": lon,
+                "geo_altitude": alt, "rss": round(rss, 3), "receiver_id": receiver, "source": "sim_drone"}
+
+    check = RssCheck(receivers=rx)
+    steady = [check.check(drone(t, 0.0)) for t in range(0, 10, 2)]
+    assert steady[-1].verdict == Verdict.OK and steady[-1].evidence["receiver_id"] == "RXA"
+    small = [check.check(drone(t, 7.0)) for t in (10, 12)]               # 7 dB: under 9 dB
+    assert all(r.verdict != Verdict.SUSPICIOUS for r in small)
+    check = RssCheck(receivers=rx)
+    for t in range(0, 10, 2):
+        check.check(drone(t, 0.0))
+    big = [check.check(drone(t, 12.0)) for t in (10, 12)]
+    assert big[1].verdict == Verdict.SUSPICIOUS
+    assert RssCheck(receivers=rx).check(drone(0, 0.0, receiver="RXZ")).verdict == Verdict.UNKNOWN

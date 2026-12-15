@@ -75,6 +75,24 @@ CONFIG = {
     "near_ground_range_m": 20_000.0,
 }
 
+# Our simulated drone receivers (known positions, skytrust/sim/radio.py). Curve per
+# receiver and the step tolerance fitted on HONEST drones half A, run
+# 20261215_111758_s42 (evaluation/fit_independent_drones.py): slopes -24.9..-25.3
+# (model: -25); 2-in-a-row shift p99.9 5.94 dB x 1.5 -> 9.0 dB (shadowing at low
+# altitude makes drone signals noisier than the aircraft's 5.5 dB).
+_DRONE_STEP_TOL_DB = 9.0
+DRONE_RECEIVERS = {
+    rid: {"lat": lat, "lon": lon, "alt": 10.0, "slope": slope, "intercept": intercept,
+          "step_tol_db": _DRONE_STEP_TOL_DB}
+    for rid, lat, lon, slope, intercept in [
+        ("RX1", 25.135, 55.230, -25.00, -12.62),
+        ("RX2", 25.060, 55.220, -25.13, -14.81),
+        ("RX3", 25.120, 55.385, -24.92, -15.81),
+        ("RX4", 25.185, 55.270, -25.31, -11.06),
+        ("RX5", 24.985, 55.170, -24.93, -12.85),
+    ]
+}
+
 
 def _num(value):
     return None if is_missing(value) else float(value)
@@ -87,11 +105,15 @@ def _on_ground(value):
 class RssCheck:
     """Stateful check: feed it reports in time order, one call per report."""
 
-    def __init__(self, config=None):
+    def __init__(self, config=None, receivers=None):
         self.cfg = {**CONFIG, **(config or {})}
-        self.history = {}       # icao24 -> deque of (t, residual), accepted reports only
-        self.frozen = {}        # icao24 -> (freeze start time, frozen baseline)
-        self.strikes = {}       # icao24 -> (reports in a row over, direction +1/-1)
+        # Named receivers: {id: {lat, lon, alt, slope, intercept, step_tol_db}}. Reports
+        # without a receiver_id use the single receiver in CONFIG (the dataset's).
+        self.receivers = DRONE_RECEIVERS if receivers is None else receivers
+        # Per (aircraft, receiver): a different receiver means a different baseline
+        self.history = {}       # key -> deque of (t, residual), accepted reports only
+        self.frozen = {}        # key -> (freeze start time, frozen baseline)
+        self.strikes = {}       # key -> (reports in a row over, direction +1/-1)
         self.last_rss = {}
         self.last_time = {}
         self.last_result = {}
@@ -102,10 +124,10 @@ class RssCheck:
         self.last_result[icao] = result
         return result
 
-    def _reset(self, icao):
-        self.history.pop(icao, None)
-        self.frozen.pop(icao, None)
-        self.strikes.pop(icao, None)
+    def _reset(self, key):
+        self.history.pop(key, None)
+        self.frozen.pop(key, None)
+        self.strikes.pop(key, None)
 
     def _judge(self, icao, report):
         cfg = self.cfg
@@ -116,8 +138,15 @@ class RssCheck:
             return self._result(Verdict.UNKNOWN, f"signal strength {rss:.1f} dB is not a valid measurement")
         receiver = report.get("receiver_id")
         if isinstance(receiver, str) and receiver:
-            # Measured by a named receiver we have no signal model for: not comparable
-            return self._result(Verdict.UNKNOWN, f"no signal model for receiver {receiver}")
+            rx = self.receivers.get(receiver)
+            if rx is None:
+                # Measured by a named receiver we have no signal model for: not comparable
+                return self._result(Verdict.UNKNOWN, f"no signal model for receiver {receiver}")
+            key = f"{icao}@{receiver}"
+        else:
+            rx = {"lat": cfg["receiver_lat"], "lon": cfg["receiver_lon"], "alt": cfg["receiver_alt_m"],
+                  "slope": cfg["slope"], "intercept": cfg["intercept"], "step_tol_db": cfg["step_tol_db"]}
+            receiver, key = None, icao
 
         # Receive time: the dataset's 'time', else when the latest message arrived
         t = _num(report.get("time"))
@@ -135,7 +164,7 @@ class RssCheck:
         self.last_time[icao] = t
 
         if _on_ground(report.get("on_ground")):
-            self._reset(icao)
+            self._reset(key)
             return self._result(Verdict.UNKNOWN, "on the ground: signal reflections, not compared")
 
         lat, lon = _num(report.get("latitude")), _num(report.get("longitude"))
@@ -152,30 +181,33 @@ class RssCheck:
                                 f"position age {age}: too old to compare with a fresh signal")
 
         # 1. Residual against the curve
-        dist = float(rss_model.slant_range_m(lat, lon, alt, cfg["receiver_lat"],
-                                             cfg["receiver_lon"], cfg["receiver_alt_m"]))
-        expected = float(rss_model.expected_rss(dist, cfg["slope"], cfg["intercept"]))
+        dist = float(rss_model.slant_range_m(lat, lon, alt, rx["lat"], rx["lon"], rx["alt"]))
+        expected = float(rss_model.expected_rss(dist, rx["slope"], rx["intercept"]))
         residual = rss - expected
-        evidence = {"rss_db": rss, "distance_km": round(dist / 1000, 1),
+        evidence = {"rss_db": rss, "distance_km": round(dist / 1000, 2),
                     "expected_rss_db": round(expected, 1), "residual_db": round(residual, 1)}
+        if receiver:
+            evidence["receiver_id"] = receiver
 
-        hist = self.history.setdefault(icao, deque())
+        hist = self.history.setdefault(key, deque())
 
-        if cfg["near_ground_gate"]:
+        # The gate is about the dataset's single far-away receiver; drone receivers are
+        # fitted for low, close traffic and are never gated.
+        if cfg["near_ground_gate"] and receiver is None:
             ground_range = float(rss_model.slant_range_m(lat, lon, 0.0, cfg["receiver_lat"],
                                                          cfg["receiver_lon"], 0.0))
             if alt < cfg["near_ground_alt_m"] and ground_range < cfg["near_ground_range_m"]:
                 # Keep the baseline current (so it is right when the aircraft leaves
                 # the zone) but don't judge: the free-space curve is unreliable here.
                 hist.append((t, residual))
-                self.frozen.pop(icao, None)
-                self.strikes.pop(icao, None)
+                self.frozen.pop(key, None)
+                self.strikes.pop(key, None)
                 return self._result(Verdict.UNKNOWN,
                                     f"low ({alt:.0f} m) and {ground_range / 1000:.0f} km from the receiver: "
                                     "signal model unreliable here", evidence)
 
         # 2. Baseline: frozen value during a shift, else the last 60 s of own reports
-        frozen = self.frozen.get(icao)
+        frozen = self.frozen.get(key)
         if frozen:
             freeze_t, baseline = frozen
         else:
@@ -190,34 +222,34 @@ class RssCheck:
             baseline = statistics.median(r for _, r in hist)
 
         shift = residual - baseline
-        tol = cfg["step_tol_db"]
+        tol = rx["step_tol_db"]
         evidence.update({"baseline_db": round(baseline, 1), "shift_db": round(shift, 1), "step_tol_db": tol})
 
         # 3. Within tolerance: normal, and any freeze ends (back at its own level)
         if abs(shift) <= tol:
             hist.append((t, residual))
-            self.frozen.pop(icao, None)
-            self.strikes.pop(icao, None)
+            self.frozen.pop(key, None)
+            self.strikes.pop(key, None)
             return self._result(Verdict.OK, f"signal {shift:+.1f} dB from this aircraft's own recent level",
                                 evidence)
 
         # Over the tolerance
         if frozen and t - freeze_t > cfg["freeze_max_s"]:
             # Kept up for 5 minutes: accept the new level as the baseline
-            self._reset(icao)
-            self.history[icao] = deque([(t, residual)])
+            self._reset(key)
+            self.history[key] = deque([(t, residual)])
             return self._result(Verdict.UNKNOWN,
                                 f"signal stayed {shift:+.1f} dB off for over {cfg['freeze_max_s']:.0f} s; "
                                 "accepted as the new baseline", evidence)
         if not frozen:
-            self.frozen[icao] = (t, baseline)
+            self.frozen[key] = (t, baseline)
             freeze_t = t
         evidence["frozen_since"] = freeze_t
 
         direction = 1 if shift > 0 else -1
-        count, prev_dir = self.strikes.get(icao, (0, 0))
+        count, prev_dir = self.strikes.get(key, (0, 0))
         count = count + 1 if prev_dir == direction else 1
-        self.strikes[icao] = (count, direction)
+        self.strikes[key] = (count, direction)
         evidence["strikes"] = count
 
         what = "stronger" if shift > 0 else "weaker"

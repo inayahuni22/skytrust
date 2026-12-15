@@ -21,11 +21,11 @@ Usage (from the project root):
 import pandas as pd
 
 from common import (LABELS, attack_events, load_latest_sim, load_mendeley, load_sim_routes,
-                    split_ids)
+                    load_sim_table, split_ids)
 from skytrust.checks.route import load_routes
 from skytrust.combiner import Combiner
 
-CHECKS = ["movement", "dynamics", "kinematics", "rss", "route"]
+CHECKS = ["movement", "dynamics", "kinematics", "rss", "route", "network"]
 COL = {c: f"{c}_verdict" for c in CHECKS}     # 'rss' is already a data column
 GATE = {"off (main)": None, "on (post-hoc)": {"near_ground_gate": True}}
 
@@ -115,6 +115,7 @@ def main():
     half_a, half_b = split_ids(legit.icao24)
     sim, sim_name = load_latest_sim()
     routes = load_routes(load_sim_routes(sim_name).to_dict("records"))
+    network = load_sim_table(sim_name, "network").to_dict("records")
     sim_a, sim_b = split_ids(sim.icao24)
 
     print("=" * 70 + "\nSTEP 1: false alarms (held-out halves)\n" + "=" * 70)
@@ -124,8 +125,8 @@ def main():
                      f"legit half B ({len(half_b)} aircraft)", "time")
         false_alarms(run(legit[legit.icao24.isin(half_a)], "time", rss_config=cfg),
                      f"legit half A ({len(half_a)} aircraft, reference)", "time")
-    print(f"drones ({sim_name}, no rss in the sim -> never fully Trusted):")
-    false_alarms(run(sim[sim.icao24.isin(sim_b)], "time_position", routes=routes),
+    print(f"drones ({sim_name}, with rss and the network feed):")
+    false_alarms(run(sim[sim.icao24.isin(sim_b)], "time_position", routes=routes, network=network),
                  f"sim half B ({len(sim_b)} drones)", "time_position")
 
     for gate, cfg in GATE.items():

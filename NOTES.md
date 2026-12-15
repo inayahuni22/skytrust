@@ -769,3 +769,41 @@ in 1 s steps (report every 2 s, fix every 5 s), so the traffic differs from v3.
   (150 / 915 / 2,380 / 4,945 m). The **pre-registered values in `recovery.py`
   stay** (145 / 880 / 2,340 / 4,555 m): tighter, which can only make clearing
   harder.
+
+## Week 3 step 2: RSS per receiver and network-position check for drones (2026-12-15)
+
+Fit: `evaluation/fit_independent_drones.py`, honest run `20261215_111758_s42`,
+drones split by ID (seed 7). Attack data: none exists yet.
+
+**RSS per receiver.** Positions known; slope and intercept fitted per receiver
+on half A, from the *claimed* positions. Baselines are kept per (drone,
+receiver): a different receiver means a different baseline. The near-ground
+gate never applies to drone receivers.
+
+| receiver | reports (A) | slope dB/decade | intercept |
+|---|---|---|---|
+| RX1 | 6,061 | -25.00 | -12.62 |
+| RX2 | 7,878 | -25.13 | -14.81 |
+| RX3 | 8,447 | -24.92 | -15.81 |
+| RX4 | 4,463 | -25.31 | -11.06 |
+| RX5 | 2,530 | -24.93 | -12.85 |
+
+The fits recover the model's -25 dB/decade. Intercepts absorb the receiver gain
+and the average power offset of half A's drones. Step tolerance:
+2-in-a-row p99.9 5.94 dB x 1.5 -> **9.0 dB** (aircraft: 5.5). Low-altitude
+shadowing makes drone signals noisier, so RSS will only see big changes (an
+attacker transmitter far from the real drone, a different power level).
+**Half B: 0 false alarms** (28,364 OK, 7,636 unknown, mostly out of range or
+building a baseline).
+
+**Network-position check** (`skytrust/checks/network.py`, new): latest network
+fix at or before the report (past only), gap = distance - movement since the
+fix (reported speed capped at 25 m/s x fix age), 3 reports in a row over the
+tolerance -> SUSPICIOUS; no fix in 10 s, or no registered modem -> UNKNOWN.
+Half A gap p99 97, p99.9 122, max 154 m -> **tolerance 190 m**. **Half B: 0
+false alarms** (gap max 155 m). Limit: an offset under ~190 m passes.
+
+**Combiner:** independent sources are now `rss` and `network` (Remote ID is the
+drone's own claim). Honest drones, sim half B: **Trusted 35,972 (99.9%)**,
+Consistent 12, Unknown 16, **Suspicious 0**. Aircraft results unchanged (no
+network feed for aircraft: network UNKNOWN).
