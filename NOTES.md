@@ -1169,7 +1169,9 @@ gps_spoof 15 -> 11.
 | s1103 | A021 | position_only | 82 m | 64 s | under every tolerance |
 | s1103 | A024 | position_only | 133 m | 90 s | under network tolerance, along route |
 | s1102 | A034 | replay (re-stamped) | delay 357.5 s | 278 s | **same-timestamp hole, below** |
-| 13 x | gps_spoof | drag 28-180 m | 61-203 s | | under network tolerance (all < 200 m): s1101 A042/A043/A044, s1102 A042/A044/A045/A047, s1103 A041/A042/A044/A046/A047/A048 (s1103 ids are the second set; drags 28-155 m) |
+| s1101 | A042, A043, A044 | gps_spoof | drag 38, 91, 180 m | 72, 203, 166 s | drag under network tolerance |
+| s1102 | A042, A044, A045, A047 | gps_spoof | drag 68, 104, 129, 40 m | 64, 153, 76, 70 s | drag under network tolerance |
+| s1103 | A041, A042, A044, A046, A047, A048 | gps_spoof | drag 93, 146, 128, 96, 155, 28 m | 132, 130, 102, 160, 102, 61 s | drag under network tolerance |
 
 (The pre-registered definition additionally "caught" s1102 A021, s1103 A024
 and 4 gps_spoof events, only via the honest return.)
