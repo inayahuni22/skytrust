@@ -201,7 +201,7 @@ p99.9 x 1.5 measured on half A, rounded up):
 | aircraft speed, relative | 5.7% | 9% |
 | aircraft heading (straight, >= 50 m/s) | 3.2 deg | 5 deg |
 | drone speed, relative (sim half A) | 21% | 32% |
-| drone heading (sim half A) | 9.0 deg | 14 deg |
+| drone heading (sim half A) | 9.0 deg | 14 deg (15 since sim v3, see below) |
 
 Drone speed tolerance is loose because the window averages over speed-up and
 braking phases; the sim has no windows under 3 m/s, so the drone 2 m/s floor
@@ -497,8 +497,9 @@ them. Fixed as above. (Same lesson as v2's instant turns.)
 the simulator allows):
 - dynamics: 0 false alarms; vector change max 5.61, p99.9 4.69 m/s2 (v2: 4.76).
 - kinematics: 0 false alarms on sim half B. Re-running the derivation rule on
-  v3 half A gives rel 0.315 (code 0.32) and heading 14.2 deg (code 14). Code
-  not changed; noted here.
+  v3 half A gives rel 0.315 (code 0.32) and heading 14.2 deg (code was 14).
+  **Heading bumped to 15 deg** to follow the rule; re-validated: 0 false alarms
+  on legit half B and sim half B, attack results unchanged (aircraft only).
 - route: see below.
 
 ## Route check (drones) (2026-12-15)
@@ -546,3 +547,53 @@ flagged), vertical departure, missing route (unknown).
 - **Only as strict as what was declared:** an operator who files a huge
   corridor makes the check weak.
 - **Aircraft:** no flight plans in our data, so UNKNOWN for all aircraft.
+
+## Verdict combiner, basic (2026-12-15)
+
+Code: `skytrust/combiner.py`; evaluation: `evaluation/validate_combined.py`;
+tests: `tests/test_combiner.py`. All five checks run on every report.
+
+| label | rule |
+|---|---|
+| Suspicious | any check SUSPICIOUS |
+| Trusted | none suspicious, >= 2 checks OK, and an **independent source** among them (rss; the simulated Remote ID feed once it exists) |
+| Trusted (consistent, not independently verified) | none suspicious, >= 2 checks OK, no independent source OK |
+| Unknown | otherwise |
+
+Per aircraft: the latest report's label; no report for 60 s -> Unknown ("lost
+contact"). No extra hold: the checks keep their own. Route is not independent
+(it compares the sender's own claim with a filing).
+
+**False alarms, held-out halves:**
+
+| | gate off (main) | gate on (post-hoc) |
+|---|---|---|
+| legit half B (127 aircraft) | 26 rows, 6 stretches, **4 aircraft** (all rss) | **0** |
+| legit half A (reference) | 6 rows, 1 aircraft (rss) | 6 rows, 1 aircraft |
+| sim half B (20 drones) | **0** of 36,000 | n/a (no rss in sim) |
+
+The RSS low-altitude cases carry straight through: every combined false alarm
+on legit data comes from the rss check; movement, dynamics, kinematics and
+route add none.
+
+**Label spread, legit half B (gate off):** Trusted 2,970 (52%), Consistent
+1,040 (18%), Unknown 1,708 (30%), Suspicious 26. Gate on moves 308 rows from
+Trusted to Consistent. Sim drones: 99.9% Consistent (no independent source
+in the sim yet), 20 Unknown (first reports).
+
+**Attacks, full stream, per event (gate off; gate on in brackets where different):**
+
+| | events | movement | dynamics | kinematics | rss | route | **combined** | delay median / max |
+|---|---|---|---|---|---|---|---|---|
+| path modification | 60 | 9 | 11 | 6 | 5 | 0 | **16 (27%)** [15] | 0 / 280 s |
+| ghost aircraft | 22 | 22 | 22 | 22 | 21 [17] | 0 | **22 (100%)** | 10 / 20 s |
+| velocity drift | 117 | 3 | 69 | 51 | 52 [50] | 0 | **82 (70%)** | 0 / 20 s |
+
+Route is 0 because the dataset has no filed routes (Unknown for all aircraft).
+The 16th path modification is a1452b, the doubtful low-and-close rss catch
+(see the RSS section), and it disappears with the gate on. Realistic reading:
+**15 of 60**. Ghost 100% is inflated (dataset ghosts scatter ~10 km per report).
+
+**Mixed stream:** 371 legit rows flagged (gate on: 345), **339 on attacked
+aircraft** (the real track after an attack ends, all checks together), 32 on
+others (gate on: 6). The 339 are the target for the "which side is real" step.

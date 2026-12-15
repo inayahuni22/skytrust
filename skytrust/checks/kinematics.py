@@ -53,11 +53,12 @@ PROFILES = {
     },
     "drone": {
         "window_s": 8.0, "min_points": 4, "min_span_s": 5.0,
-        # From honest-sim half A, p99.9 x 1.5, rounded up. The sim has no windows
+        # From honest-sim half A, p99.9 x 1.5, rounded up (re-derived on sim v3,
+        # wind 10 m/s, 2026-12-15). The sim has no windows
         # under 3 m/s, so the abs floor stays at the physics default (GPS noise).
         "speed_abs_tol": 2.0,      # m/s
-        "speed_rel_tol": 0.32,     # (measured 0.316: speed-up/braking phases)
-        "heading_tol": 14.0,       # degrees (measured 13.5)
+        "speed_rel_tol": 0.32,     # (v3: 0.315; speed-up/braking phases)
+        "heading_tol": 15.0,       # degrees (v3: 14.2; v2: 13.5)
         "turn_tol_deg": 10.0,
         "min_heading_speed": 3.0,
         "persistence": 2,
