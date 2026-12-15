@@ -683,3 +683,36 @@ check's threshold) and is flagged only later has a fake anchor. A "return" to it
 would clear fake reports while the real aircraft stays flagged. Nothing in the
 design can detect this from one aircraft's own reports; only an independent
 source (rss baseline from before the attack, Remote ID) could.
+
+## PRE-REGISTRATION: recovery rule to test on drones in Week 3 (written 2026-12-15)
+
+Written before the drone attack injector or any drone attack data exists.
+**Not run on the Mendeley dataset, and it won't be.** Recovery stays OFF by
+default until this test says otherwise.
+
+**Rule to test ("seen off the track first"):** an open episode may close only if,
+earlier in the same episode, at least one report was **seen off the anchor
+track**: a report with a newer position than the anchor (dt > 0), inside the
+cap, whose position is more than the position tolerance from the anchor's
+projected track. Reports that fail only on speed or signal, or that have a
+stale or missing position, do not count as "seen off". Rationale: a return
+needs a departure first. If every report since the flag fits the anchor
+track, we can't tell which side is real, so nothing is cleared.
+
+**Everything else unchanged** from commit 0548975: tolerances and caps in
+`skytrust/recovery.py` (drones: 145 / 880 / 2,340 / 4,555 m, cap 120 s), all
+available tests must pass to close, only movement/dynamics/kinematics flags are
+discounted, never rss/route, episode records instead of rewriting.
+
+**Test set:** Week 3 injector drone attack runs only, with simulator seeds that
+are never used for any threshold. All attack types the injector produces.
+
+**Metrics, in this order, each case listed:**
+1. attack rows wrongly cleared (suspicious without recovery, not with it);
+2. attack events lost (caught without recovery, missed with it);
+3. real-track rows cleared (the benefit).
+
+**Decision, fixed now:** recovery is turned on for drones only if (1) = 0 AND
+(2) = 0 AND (3) > 0. Otherwise it stays off. It stays off for aircraft either
+way. Any change to the rule after seeing results is post-hoc, labelled as
+such, and needs a fresh attack run with new seeds before it can count.
