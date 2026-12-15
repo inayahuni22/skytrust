@@ -29,12 +29,21 @@ vertical; see skytrust/checks/route.py for where those numbers come from).
 
 No attacks here: this is the "honest" baseline traffic.
 
-Main entry point: simulate(n_drones, duration_s, start_time, seed)
-  -> (reports, routes) as two lists of dicts.
+Radio side (skytrust/sim/radio.py): each report is also received by our
+ground receivers (rss), and the mobile network gives an independent position
+fix of the drone's modem every 5 s.
+
+Main entry point: simulate(n_drones, duration_s, start_time, seed, wind_ms)
+  -> SimRun with reports, routes, network fixes and ground truth (lists of dicts).
+  Ground truth (true positions, attack labels) is kept OUT of the reports, so
+  no check can read it by accident.
 """
 
 import math
 import random
+from dataclasses import dataclass, field
+
+from skytrust.sim.radio import NETWORK_INTERVAL_S, Transmitter, network_fix
 
 # --- Settings -----------------------------------------------------------------
 
@@ -98,10 +107,17 @@ REPORT_COLUMNS = [
     "geo_altitude",     # metres above ground (Dubai is ~sea level)
     "squawk", "spi", "position_source",
     # --- extras ---
+    "msg_id",           # unique per message (joins to ground truth)
+    "rss",              # signal strength at our receiver, dB (empty if out of range)
+    "receiver_id",      # which receiver measured it
     "source",           # always "sim_drone"
     "route_id",         # which filed route this drone is flying (see routes)
     "pattern",          # delivery / inspection / survey
 ]
+
+TRUTH_COLUMNS = ["msg_id", "icao24", "time", "true_lat", "true_lon", "true_alt",
+                 "tx_lat", "tx_lon", "tx_alt", "attack_id", "injected"]
+NETWORK_COLUMNS = ["icao24", "time", "latitude", "longitude"]
 
 ROUTE_COLUMNS = ["icao24", "callsign", "route_id", "pattern", "seq", "latitude", "longitude", "altitude",
                  "corridor_m", "corridor_v_m"]
@@ -211,6 +227,8 @@ class Drone:
         self.gust_sigma = gust_sigma          # m/s, horizontal gust strength
         self.gust = [0.0, 0.0, 0.0]          # current gust velocity east/north/up, m/s
         self.drift = [0.0, 0.0, 0.0]         # current offset from the planned path, m
+        self.radio = Transmitter(rng)        # its Remote ID transmitter (power offset, shadowing)
+        self.n_msgs = 0
         self.icao24 = f"~d{number:05d}"      # '~' = non-ICAO address, can't clash with real aircraft
         self.callsign = f"DRN{number:03d}"
         self.pattern = rng.choice(PATTERNS)
@@ -322,9 +340,12 @@ class Drone:
         return lat, lon, self.altitude + self.drift[2]
 
     def report(self, t):
-        """Build one position report at unix time t, with GPS noise added."""
+        """One position report at unix time t (GPS noise added), and its ground truth."""
         rng = self.rng
         true_lat, true_lon, true_alt = self.actual_position()
+        receiver_id, rss = self.radio.receive(rng, t, true_lat, true_lon, true_alt)
+        self.n_msgs += 1
+        msg_id = f"{self.icao24}-{self.n_msgs:06d}"
         lat, lon = offset(true_lat, true_lon, rng.gauss(0, GPS_NOISE_H_M), rng.gauss(0, GPS_NOISE_H_M))
         # Ground velocity = along the path + how fast the drift is changing
         h = math.radians(self.heading)
@@ -333,6 +354,10 @@ class Drone:
         ground_speed = math.hypot(ve, vn)
         ground_track = math.degrees(math.atan2(ve, vn)) % 360
         t = round(t, 1)
+        truth = {"msg_id": msg_id, "icao24": self.icao24, "time": t,
+                 "true_lat": round(true_lat, 7), "true_lon": round(true_lon, 7), "true_alt": round(true_alt, 2),
+                 "tx_lat": round(true_lat, 7), "tx_lon": round(true_lon, 7), "tx_alt": round(true_alt, 2),
+                 "attack_id": "", "injected": False}
         return {
             "poll_time": t,
             "api_time": t,
@@ -353,37 +378,71 @@ class Drone:
             "squawk": None,
             "spi": False,
             "position_source": "sim_gnss",
+            "msg_id": msg_id,
+            "rss": rss,
+            "receiver_id": receiver_id,
             "source": "sim_drone",
             "route_id": self.route_id,
             "pattern": self.pattern,
-        }
+        }, truth
+
+    def network(self, t):
+        """The network's fix of this drone's modem (true position + error), or None."""
+        lat, lon, _ = self.actual_position()
+        return network_fix(self.rng, self.icao24, t, lat, lon)
 
 
 # --- Simulation ---------------------------------------------------------------
 
-def simulate(n_drones=10, duration_s=20 * 60, start_time=0.0, seed=42, wind_ms=None):
+@dataclass
+class SimRun:
+    reports: list = field(default_factory=list)    # what the checks see
+    routes: list = field(default_factory=list)     # filed routes
+    network: list = field(default_factory=list)   # independent network fixes
+    truth: list = field(default_factory=list)      # ground truth per msg_id (evaluation only)
+    wind_ms: float = None
+    drones: list = field(default_factory=list)
+
+
+def simulate(n_drones=10, duration_s=20 * 60, start_time=0.0, seed=42, wind_ms=None, hooks=None):
     """Run the simulation. wind_ms: mean wind speed (default: random in WIND_RANGE_MS).
 
-    Returns (reports, routes):
-      reports: list of position-report dicts (REPORT_COLUMNS), sorted by time
-      routes:  list of filed-route waypoint dicts (ROUTE_COLUMNS)
+    The clock runs in 1 s steps: a report every 2 s, a network fix every 5 s.
+    hooks: optional {icao24: function(drone, t)} called every step before the drone
+    moves (used by the attack injector for in-flight attacks such as GPS spoofing).
     """
     rng = random.Random(seed)                # same seed -> same traffic
-    reports = []
+    run = SimRun()
     wind = rng.uniform(*WIND_RANGE_MS)       # always drawn, so the seed gives the same traffic
     if wind_ms is not None:
         wind = wind_ms
+    run.wind_ms = wind
     drones = [Drone(i + 1, rng, gust_sigma=GUST_FACTOR * wind) for i in range(n_drones)]
+    run.drones = drones
+    report_every = round(REPORT_INTERVAL_S)
+    fix_every = round(NETWORK_INTERVAL_S)
 
     for drone in drones:
-        # Random start offset so drones don't all report at the same instant
-        t = rng.uniform(0, REPORT_INTERVAL_S)
-        drone.advance(t)
-        while t < duration_s:
-            reports.append(drone.report(start_time + t))
-            drone.advance(REPORT_INTERVAL_S)
-            t += REPORT_INTERVAL_S
+        # Random start offsets so drones don't all report at the same instant
+        t0 = rng.uniform(0, REPORT_INTERVAL_S)
+        fix_phase = rng.randrange(fix_every)
+        drone.advance(t0)
+        for k in range(int(duration_s - t0) + 1):
+            t = start_time + t0 + k
+            if hooks and drone.icao24 in hooks:
+                hooks[drone.icao24](drone, t)
+            if k % report_every == 0:
+                rep, truth = drone.report(t)
+                run.reports.append(rep)
+                run.truth.append(truth)
+            if k % fix_every == fix_phase:
+                fix = drone.network(t)
+                if fix:
+                    run.network.append(fix)
+            drone.advance(1.0)
 
-    reports.sort(key=lambda r: r["time_position"])
-    routes = [wp for d in drones for wp in d.routes]
-    return reports, routes
+    run.reports.sort(key=lambda r: r["time_position"])
+    run.truth.sort(key=lambda r: r["time"])
+    run.network.sort(key=lambda r: r["time"])
+    run.routes = [wp for d in drones for wp in d.routes]
+    return run

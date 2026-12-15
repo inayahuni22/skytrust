@@ -11,7 +11,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 DATASET = ROOT / "data" / "raw" / "adsb_injection" / "Dataset.csv"
-SIM_DIR = ROOT / "data" / "sim"
+SIM_DIR = ROOT / "data" / "sim" / "honest"     # threshold data: honest runs ONLY
+ATTACK_DIR = ROOT / "data" / "sim" / "attacks"
 LABELS = {0: "legit", 1: "path modification", 2: "ghost aircraft", 3: "velocity drift"}
 SPLIT_SEED = 7   # every split-half validation uses the same halves
 
@@ -35,16 +36,20 @@ def load_mendeley():
 
 
 def load_latest_sim():
-    """The most recent honest simulator output (data/sim/drones_*.csv)."""
-    files = sorted(SIM_DIR.glob("drones_*.csv"))
-    if not files:
-        raise SystemExit("No simulator output: run python scripts/generate_sim_traffic.py first")
-    return pd.read_csv(files[-1]), files[-1].name
+    """Reports of the most recent HONEST simulator run (data/sim/honest/<run>/)."""
+    runs = sorted(p for p in SIM_DIR.glob("*") if (p / "reports.csv").exists())
+    if not runs:
+        raise SystemExit("No honest simulator run: run python scripts/generate_sim_traffic.py first")
+    return pd.read_csv(runs[-1] / "reports.csv"), runs[-1].name
+
+
+def load_sim_table(sim_name, table):
+    """Another table of an honest run: routes, network, receivers (truth is for evaluation only)."""
+    return pd.read_csv(SIM_DIR / sim_name / f"{table}.csv")
 
 
 def load_sim_routes(sim_name):
-    """Filed routes for a simulator run (routes_<stamp>.csv next to drones_<stamp>.csv)."""
-    return pd.read_csv(SIM_DIR / sim_name.replace("drones_", "routes_"))
+    return load_sim_table(sim_name, "routes")
 
 
 def run_check(check, df):

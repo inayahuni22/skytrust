@@ -716,3 +716,56 @@ are never used for any threshold. All attack types the injector produces.
 (2) = 0 AND (3) > 0. Otherwise it stays off. It stays off for aircraft either
 way. Any change to the rule after seeing results is post-hoc, labelled as
 such, and needs a fresh attack run with new seeds before it can count.
+
+## Week 3 step 1: simulator radio side, honest/attack data split (2026-12-15)
+
+### Modelling assumptions (stated, not measured)
+
+**Remote ID is the drone's own claim.** Its broadcast (position, velocity) is
+what a rogue operator controls and what a GPS-spoofed drone gets wrong in good
+faith. Independent evidence has to be measured by someone other than the sender:
+
+**Signal strength** (`skytrust/sim/radio.py`), log-distance path loss:
+`rss = -15 dB + receiver gain - 25 * log10(distance_m) + power offset + shadowing + noise`
+- path-loss exponent **2.5** (-25 dB/decade): worse than free space, because
+  drones fly low;
+- **5 receivers**, one at each launch hub, 10 m up, range **~2 km**
+  (short-range Bluetooth/Wi-Fi broadcast); the nearest in range reports, else no rss;
+- receiver gain offsets fixed per receiver (-1.2 to +1.5 dB, hidden from the
+  checks; receivers.csv holds only positions and range);
+- transmitter power offset std dev 2 dB (aircraft measured: 2.2), shadowing std
+  dev 2 dB varying over ~5 s, noise 1 dB per measurement.
+
+**Network position (independent feed):** the mobile network locates the
+drone's registered modem: **true position + ~50 m error** (35 m std dev per
+axis), **one fix every 5 s**, 2% of fixes missing. A transmitter that isn't the
+registered modem (clone, replay) gets no fix.
+
+### Data separation
+
+- **Honest runs** (`data/sim/honest/<stamp>_s<seed>/`, seeds < 1000) are the
+  only data any threshold is set from. `common.load_latest_sim()` reads only
+  there. The generator refuses seeds >= 1000.
+- **Attack runs** (`data/sim/attacks/<run>/`, seeds >= 1000) are for evaluation
+  only; their non-attacked drones count for mixed-stream false alarms, never
+  for thresholds.
+- Ground truth (true and transmitter positions, attack labels) lives in
+  `truth.csv`, joined only in evaluation; the reports never carry it.
+
+### Honest threshold run and re-validation
+
+`20261215_111758_s42`: 40 drones, 60 min, seed 42, wind 10 m/s; 72,000 reports,
+58,698 (81%) in range of a receiver, 28,195 network fixes. The clock now runs
+in 1 s steps (report every 2 s, fix every 5 s), so the traffic differs from v3.
+- dynamics: 0 false alarms (vector change max 5.45 m/s2);
+- route: 0 on half B (sideways max 15.1 m, vertical 12.4 m);
+- kinematics: re-derivation gives heading 15.6 deg -> **bumped to 16** (the
+  rule), rel 0.306 (code 0.32). 0 false alarms on sim half B and legit half B;
+  aircraft attack results unchanged;
+- RSS: until step 2 the check had only the dataset's receiver and flagged
+  10,301 honest drone reports. A measurement from a receiver the check has no
+  model for is now UNKNOWN. Combined sim half B: 0 suspicious;
+- recovery: re-deriving on this run gives slightly wider drone tolerances
+  (150 / 915 / 2,380 / 4,945 m). The **pre-registered values in `recovery.py`
+  stay** (145 / 880 / 2,340 / 4,555 m): tighter, which can only make clearing
+  harder.

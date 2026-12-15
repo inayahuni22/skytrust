@@ -114,6 +114,10 @@ class RssCheck:
             return self._result(Verdict.UNKNOWN, "no receiver signal measurement")
         if not rss_model.is_valid_rss(rss):
             return self._result(Verdict.UNKNOWN, f"signal strength {rss:.1f} dB is not a valid measurement")
+        receiver = report.get("receiver_id")
+        if isinstance(receiver, str) and receiver:
+            # Measured by a named receiver we have no signal model for: not comparable
+            return self._result(Verdict.UNKNOWN, f"no signal model for receiver {receiver}")
 
         # Receive time: the dataset's 'time', else when the latest message arrived
         t = _num(report.get("time"))

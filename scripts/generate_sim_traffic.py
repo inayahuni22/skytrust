@@ -1,10 +1,16 @@
 """
 Generate simulated drone traffic over Dubai and plot it on a map.
 
-Writes to data/sim/:
-  drones_<stamp>.csv      position reports (same columns as the collectors)
-  routes_<stamp>.csv      filed routes (one row per waypoint)
-  drones_<stamp>.png      map of flown tracks over OpenStreetMap tiles
+Writes an HONEST run to data/sim/honest/<stamp>_s<seed>/:
+  reports.csv     position reports (collector columns + msg_id, rss, receiver_id)
+  routes.csv      filed routes (one row per waypoint, with declared corridor)
+  network.csv     independent network-position fixes
+  receivers.csv   our receivers (known positions)
+  truth.csv       ground truth per message (evaluation only; checks never read it)
+  map.png         map of flown tracks over OpenStreetMap tiles
+
+Honest runs are the ONLY data used to set thresholds. Seeds >= 1000 are
+reserved for attack runs (scripts/inject_attacks.py) and refused here.
 
 Usage (from the project root, with the venv active):
     python scripts/generate_sim_traffic.py                  # 10 drones, 20 min
@@ -33,9 +39,12 @@ from PIL import Image
 # Let this script import the skytrust package from the project root
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from skytrust.sim.drones import AIRPORTS, NO_FLY_RADIUS_M, REPORT_COLUMNS, ROUTE_COLUMNS, simulate  # noqa: E402
+from skytrust.sim.drones import (AIRPORTS, NETWORK_COLUMNS, NO_FLY_RADIUS_M, REPORT_COLUMNS,  # noqa: E402
+                                  ROUTE_COLUMNS, TRUTH_COLUMNS, simulate)
+from skytrust.sim.radio import receivers_table  # noqa: E402
 
-SIM_DIR = ROOT / "data" / "sim"
+HONEST_DIR = ROOT / "data" / "sim" / "honest"
+ATTACK_SEED_MIN = 1000
 TILE_DIR = ROOT / "data" / "tiles"
 TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 HEADERS = {"User-Agent": "SkyTrust/0.1 (student research project)"}
@@ -167,23 +176,26 @@ def main():
     parser.add_argument("--wind", type=float, default=None,
                         help="mean wind speed in m/s (default: random, 2-10)")
     args = parser.parse_args()
+    if args.seed >= ATTACK_SEED_MIN:
+        raise SystemExit(f"seeds >= {ATTACK_SEED_MIN} are reserved for attack runs")
 
     start = time.time()                  # timestamps start "now"
-    reports, routes = simulate(args.drones, args.minutes * 60, start, args.seed, args.wind)
+    run = simulate(args.drones, args.minutes * 60, start, args.seed, args.wind)
 
-    SIM_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    reports_path = SIM_DIR / f"drones_{stamp}.csv"
-    routes_path = SIM_DIR / f"routes_{stamp}.csv"
-    map_path = SIM_DIR / f"drones_{stamp}.png"
+    out = HONEST_DIR / f"{stamp}_s{args.seed}"
+    out.mkdir(parents=True, exist_ok=True)
+    write_csv(out / "reports.csv", run.reports, REPORT_COLUMNS)
+    write_csv(out / "routes.csv", run.routes, ROUTE_COLUMNS)
+    write_csv(out / "network.csv", run.network, NETWORK_COLUMNS)
+    write_csv(out / "truth.csv", run.truth, TRUTH_COLUMNS)
+    rx = receivers_table()
+    write_csv(out / "receivers.csv", rx, list(rx[0]))
+    with_rss = sum(r["rss"] is not None for r in run.reports)
+    print(f"wind {run.wind_ms:.1f} m/s; {len(run.reports)} reports ({with_rss} with rss), "
+          f"{len(run.routes)} waypoints, {len(run.network)} network fixes -> {out}")
 
-    write_csv(reports_path, reports, REPORT_COLUMNS)
-    write_csv(routes_path, routes, ROUTE_COLUMNS)
-    print(f"{len(reports)} reports  -> {reports_path}")
-    print(f"{len(routes)} waypoints -> {routes_path}")
-
-    plot(reports, routes, map_path)
-    print(f"map           -> {map_path}")
+    plot(run.reports, run.routes, out / "map.png")
 
 
 if __name__ == "__main__":
