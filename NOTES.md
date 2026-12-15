@@ -1002,3 +1002,91 @@ Any future ML should:
   same held-out data, per attack type, including false alarms and delay;
 - report results with and without the shortcut-prone features, and treat a
   surprisingly high score as a warning, not a win.
+
+## PRE-REGISTERED PREDICTIONS: drone attack evaluation (written 2026-12-15)
+
+Written after the threshold freeze (commit 35b1c6e) and **before any attack run
+exists** (data/sim/attacks/ is empty). Reasoned from the frozen thresholds and
+the injector's parameter ranges only; expected fractions below come from
+sampling those ranges, not from any run.
+
+**Runs:** seeds **1101, 1102, 1103** (never used before), injector defaults: 64
+drones, 60 min, 8 events per type -> **24 events per type, 144 events, 48 attacked
+drones + 16 clean drones per run (48 clean in total)**. Wind is drawn per seed.
+
+**Definitions (fixed now):**
+- An event is **caught** if the combined label is SUSPICIOUS on any message of the
+  victim ID arriving in [start, end + 1 s]. External attacks (clone, replay) share
+  the ID, so a flag on the real drone's messages in the window counts.
+- **Delay** = first such message's arrival - start.
+- A check **caught** the event if that check said SUSPICIOUS on any such message.
+- **False alarms:** SUSPICIOUS on clean drones (all their messages) and on
+  attacked drones before their event starts. Reported as rows and stretches.
+- **After-end flags** (real track flagged after the attack ends) are reported
+  separately, not counted as detections or false alarms.
+- **Variants** (gentle = below some check's tolerance), fixed now: jump offset
+  < 190 m / 190-400 m / >= 400 m; drift and position_only final offset
+  (min(rate x duration, max_offset)) < 250 m / >= 250 m; clone shift < 500 m /
+  >= 500 m; replay old timestamps / re-stamped; gps_spoof final drag
+  (rate x duration) < 200 m / 200-250 m / >= 250 m.
+
+### Per attack type
+
+| type | predicted catching checks | predicted NOT catching | combined | delay median |
+|---|---|---|---|---|
+| 1 jump | movement >= 22/24, kinematics >= 18/24, route 15-22, network 13-19 (offset >= ~250 m), rss 4-10 | dynamics 0, timestamp 0, duplicate-ID 0 | **23-24 / 24** | **0 s** (first falsified report) |
+| 2 drift | route 15-22, network 8-14 | movement 0, dynamics 0, kinematics 0, timestamp 0, duplicate-ID 0; rss <= 3 | **18-23 / 24** | **20-90 s** |
+| 3 position_only | same as drift, plus kinematics <= 4 | movement 0, dynamics 0, timestamp 0, duplicate-ID 0; rss <= 3 | **18-23 / 24** | **20-90 s** |
+| 4 clone | duplicate-ID 24/24 (within 4 s), movement 24/24, kinematics >= 20/24 | network 0 and route 0 (alternation resets their 3-in-a-row), dynamics 0, timestamp 0; rss <= 5 | **24 / 24** | **0-1 s** |
+| 5 replay, old timestamps | timestamp all (2nd replayed message) | movement 0 and duplicate-ID 0 (left to timestamp by design), network 0, route 0, dynamics 0; rss <= 3 of all replays; kinematics: **no confident prediction** (not designed for out-of-order times) | **all** | **<= 3 s** |
+| 5 replay, re-stamped | timestamp all (content repeat), duplicate-ID >= 80%, movement >= 80% | network 0, route 0 (replayed positions are honest on-route positions), dynamics 0 | **all** | **<= 2 s** |
+| 6 gps_spoof | network only: 5-11 / 24 | movement, dynamics, kinematics, route, timestamp, duplicate-ID 0 during the attack; rss <= 2 | **5-11 / 24** | **100-250 s** |
+
+Reasoning in one line each:
+- **jump:** a >= 100 m step in 2 s breaks movement's 65 m allowance; velocity is
+  honest, so dynamics sees nothing; network needs the offset over ~250 m (69%
+  of draws).
+- **drift / position_only:** at most 3 m/s extra stays inside every motion
+  limit, and drift is self-consistent. Detection is route (40 m sideways,
+  unless the offset runs along the leg) and network (46% of draws end >= 250 m).
+- **clone:** shifted 300-3000 m, so every clone message is a jump from the real
+  one 1 s before, and the ID has two alternating tracks. Network and route need
+  3 in a row, but the real messages reset them.
+- **replay:** old-stamped copies fail age (30-600 s vs 2 s) and time order;
+  re-stamped copies are exact content copies.
+- **gps_spoof:** reports stay on route and self-consistent; only the network
+  sees the real drone, once the drag exceeds ~190 m + allowance.
+
+### Predicted misses (each would make a prediction wrong if it doesn't hold)
+- **gps_spoof:** every event with final drag < 200 m is missed (~56% of draws);
+  >= 75% of events with drag >= 250 m are caught.
+- **drift / position_only:** every missed event has final offset < 300 m; the
+  misses are offsets running roughly along the route leg (route can't see
+  them) that never reach network's tolerance.
+- **jump:** at most 1 miss in total, if any, a < 190 m jump roughly along the
+  direction of flight.
+- **clone, replay:** no misses.
+
+### After the attack ends (real track flagged)
+- jump, drift, position_only: movement flags the return jump in most events
+  with offset > 65 m. Sticky for 60 s.
+- gps_spoof: >= 18 / 24 events get route and/or movement flags *after* the
+  spoof ends (the GNSS snaps back by the drag; the drone is off its route).
+  These are honest messages: the "which side is real" problem.
+
+### False alarms
+- **Clean drones (48 in total): 0 SUSPICIOUS rows.**
+- **Attacked drones before their event starts: 0.**
+
+### Recovery test (rule pre-registered above, drones only)
+Implemented exactly as written. One detail is fixed now: the report that opens
+the episode counts as "in the same episode" for the seen-off test.
+- (1) attack rows wrongly cleared: **0-2**. If any, from a jump of 145-250 m
+  roughly along the route: route and network don't flag it, so only
+  movement/kinematics flags remain, and those get discounted.
+- (2) attack events lost: **0**.
+- (3) real-track rows cleared: **> 0** (returns after jumps and drifts within the
+  120 s cap).
+- **Predicted decision: recovery stays OFF** (we expect (1) >= 1), confidence
+  ~60%. If (1) = 0, (2) = 0 and (3) > 0 it is turned on for drones, as
+  pre-registered.
