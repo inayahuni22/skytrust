@@ -58,7 +58,7 @@ from skytrust.checks.route import RouteCheck
 from skytrust.checks.rss import RssCheck
 from skytrust.checks.timestamp import TimestampCheck
 from skytrust.checks.util import is_missing
-from skytrust.recovery import MAX_AGE_S, continues, snapshot
+from skytrust.recovery import MAX_AGE_S, continues, departs, snapshot
 
 INDEPENDENT_CHECKS = {"rss", "network"}     # evidence the sender does not control
 # (Remote ID is the drone's OWN claim, not independent: see skytrust/sim/radio.py)
@@ -124,11 +124,12 @@ class Combiner:
     """Runs every check on each report (in ARRIVAL order) and keeps a label per aircraft.
     Timestamp and duplicate-ID flags are never discounted by recovery (not transition checks)."""
 
-    def __init__(self, routes=None, rss_config=None, network=(), recovery=False):
+    def __init__(self, routes=None, rss_config=None, network=(), recovery=False, departure_rule=False):
         self.checks = [MovementCheck(), DynamicsCheck(), KinematicsCheck(),
                        RssCheck(rss_config), RouteCheck(routes or {}), NetworkCheck(network),
                        TimestampCheck(), DuplicateIdCheck()]
         self.recovery = recovery
+        self.departure_rule = departure_rule   # pre-registered: a return needs a departure first
         self.latest = {}              # icao24 -> Decision
         self.last_good = {}           # icao24 -> Snapshot of the last non-suspicious report
         self.open = {}                # icao24 -> open episode (dict)
@@ -176,6 +177,8 @@ class Combiner:
                 del self.recovering[icao]
         elif ep:
             ok, detail = continues(ep["anchor"], snap)
+            if self.departure_rule and not ep["seen_off"]:
+                ok = False          # nothing seen off the anchor track yet: can't tell which side is real
             if ok and not blocked:
                 del self.open[icao]
                 ep.update(status="closed", end=snap.t,
@@ -187,6 +190,7 @@ class Combiner:
                 self._discount(decision, flagged, ep, detail)
             else:
                 ep["reports"] += 1
+                ep["seen_off"] = ep["seen_off"] or departs(ep["anchor"], snap)
 
         if decision.label == Label.SUSPICIOUS:
             anchor = self.last_good.get(icao)
@@ -195,7 +199,8 @@ class Combiner:
             if icao not in self.open and icao not in self.recovering and fresh:
                 # (an anchor already past the cap could never be returned to: no episode)
                 self.open[icao] = {"icao24": icao, "anchor": self.last_good[icao], "start": snap.t,
-                                   "onset_checks": sorted(flagged), "reports": 1, "status": "open"}
+                                   "onset_checks": sorted(flagged), "reports": 1, "status": "open",
+                                   "seen_off": departs(self.last_good[icao], snap)}
         elif icao not in self.open:
             self.last_good[icao] = snap
 

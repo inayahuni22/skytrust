@@ -140,3 +140,36 @@ def test_stale_position_is_not_evidence_of_return():
     assert comb.process(aircraft(50, 10.0)).discounted == ["movement"]
     stale = dict(aircraft(60, 10.0), time_position=50)          # same position as t=50
     assert comb.process(stale).label == Label.SUSPICIOUS
+
+
+# --- pre-registered drone rule: "seen off the track first" ---------------------
+
+def test_departs_needs_a_newer_position_off_the_projection():
+    from skytrust.recovery import departs
+    assert departs(snap(0, 0), snap(20, 4.0, north_km=5))          # 5 km off the projection
+    assert not departs(snap(0, 0), snap(20, 4.0))                  # on the projected track
+    assert not departs(snap(0, 0), snap(20, 4.0, speed=300))       # fails on speed only: not "seen off"
+    assert not departs(snap(10, 0), snap(10, 0, north_km=5))       # not a newer position
+
+
+def test_departure_rule_blocks_a_return_nobody_saw_leave():
+    # Flagged at 40 while still ON the anchor track (e.g. a velocity attack): with the
+    # rule, the report at 50 can't close the episode; without it, it does.
+    S = Verdict.SUSPICIOUS
+    for rule, expect_cleared in ((False, True), (True, False)):
+        comb = stub_combiner({"kinematics": {40: S, 50: S}})
+        comb.departure_rule = rule
+        for t in range(0, 40, 10):
+            comb.process(aircraft(t, 0.2 * t))
+        comb.process(aircraft(40, 8.0))                            # on track, but flagged
+        nxt = comb.process(aircraft(50, 10.0))
+        assert (nxt.label != Label.SUSPICIOUS) == expect_cleared
+
+
+def test_departure_rule_allows_a_return_after_a_departure():
+    comb = Combiner(recovery=True, departure_rule=True)
+    for t in range(0, 40, 10):
+        comb.process(aircraft(t, 0.2 * t))
+    comb.process(aircraft(40, 8.0, north_km=30))                   # seen off (opens the episode)
+    back = comb.process(aircraft(50, 10.0))
+    assert back.label != Label.SUSPICIOUS and back.episode["status"] == "closed"

@@ -1090,3 +1090,123 @@ the episode counts as "in the same episode" for the seen-off test.
 - **Predicted decision: recovery stays OFF** (we expect (1) >= 1), confidence
   ~60%. If (1) = 0, (2) = 0 and (3) > 0 it is turned on for drones, as
   pre-registered.
+
+## RESULTS: drone attack evaluation vs predictions (2026-12-15)
+
+Script: `evaluation/evaluate_attacks.py`. Runs `20261215_120617_s1101`,
+`20261215_120631_s1102`, `20261215_120645_s1103` (wind 4.9 / 7.8 / 5.2 m/s),
+144 events, thresholds frozen (35b1c6e), predictions committed first (d2630f3).
+The pre-registered rule was implemented as `Combiner(departure_rule=True)`.
+
+**Flaw in my pre-registered "caught" definition.** The window [start, end + 1 s]
+was meant to let the clone's messages (1 s after each real one) count. But for
+rogue and gps_spoof attacks the first *honest* report after the attack (the
+jump back) can land in that extra second, so a flag on the real drone counted
+as a detection. Both counts are below. **The strict count (flag on a falsified
+message) is the honest one**; it changes drift 22 -> 22, position_only 23 -> 21,
+gps_spoof 15 -> 11.
+
+### Per type (strict count; pre-registered definition in brackets where different)
+
+| type | events | caught | predicted | per check (strict) | delay median / max |
+|---|---|---|---|---|---|
+| jump | 24 | **24** | 23-24 ✔ | movement 24, kinematics 23, route 24, network 21, rss 13, dup-ID 1 | 1.0 / 1.9 s |
+| drift | 24 | **22** | 18-23 ✔ | route 21, network 17, rss 9; others 0 | 41 / 168 s |
+| position_only | 24 | **21** [23] | 18-23 ✔ | route 21, network 15, rss 8, kinematics 4 | 47 / 181 s |
+| clone | 24 | **24** | 24 ✔ | dup-ID 24, movement 24, rss 4; kinematics 0 | 2.0 / 2.9 s |
+| replay | 24 | **23** | all ✘ | timestamp 23, movement 16, dup-ID 16, dynamics 16, rss 2 | 1.6 / 4.4 s |
+| gps_spoof | 24 | **11** [15] | 5-11 ✔ (edge) | network 11, rss 3 | 148 / 213 s |
+
+**False alarms: 0** on the 48 clean drones (86,400 messages; 0 for every check),
+**0** on attacked drones before their attack. As predicted.
+
+### Where the predictions were wrong
+- **Replay: 1 miss (A034, re-stamped, delay 357.5 s), predicted none. A real
+  hole, see below.**
+- **Per-check counts I underestimated:** jump route 24 (pred. 15-22), network 21
+  (13-19), rss 13 (4-10); drift network 17 (8-14), rss 9 (<= 3); position_only
+  network 15 (8-14), rss 8 (<= 3); gps_spoof rss 3 (<= 2). Rss sees rogue
+  offsets far more often than predicted: drone receivers are close (< 2 km),
+  so a few hundred metres changes the claimed distance by a large ratio.
+- **Clone: kinematics 0, predicted >= 20.** Alternation defeats its 2-windows-in-
+  a-row persistence, the same mechanism I predicted for network and route but
+  missed for kinematics.
+- **Replay: dynamics 16, predicted 0.** Re-stamped copies alternate the live
+  velocity with a velocity from 30-600 s ago, 0.5 s apart: an impossible change.
+- **Delays:** jump "0 s" and clone "0-1 s" were wrong as written. Delay is from
+  the event start to the first attacked message, and drones report every 2 s
+  (clones 1 s later), so it can't be 0. Measured 1.0 s and 2.0 s: the first
+  attacked message in both cases. Old-stamped replay ">= 2nd copy, <= 3 s":
+  median 4.3 s.
+- **gps_spoof "every drag < 200 m missed":** 1 of 14 was caught (A046 in s1103,
+  drag 194 m, by network at 143 s). The boundary was about 10 m off.
+- **Duplicate-ID caught 1 jump (s1103 A003, 157 m), predicted 0.** Its reason was
+  "two tracks 0.03-0.07 km apart". Likely cause: a stale track's reachable
+  distance keeps growing (25 m/s x time since its last message), so the old
+  track becomes reachable again, and "join the closest" moves messages between
+  the two tracks. It flagged an attack here, but it is a design weakness, not
+  a detection mechanism. It gave 0 false alarms on all honest drones.
+
+### Predictions that held
+- Every type's combined rate except replay; clone 24/24 with dup-ID 24/24;
+  network and route 0 on clone and replay (alternation).
+- **Movement 0 on drift, position_only and gps_spoof** (strict). Every movement
+  flag on them was the honest return.
+- dynamics 0 on all rogue attacks and on gps_spoof; timestamp and dup-ID 0 on
+  rogue attacks; kinematics <= 4 on position_only, 0 on drift.
+- **Misses:** every missed drift/position_only has final offset < 300 m (57, 187;
+  55, 82, 133 m). gps_spoof >= 250 m: 8/8 caught (predicted >= 75%). 0 jump
+  misses (predicted <= 1).
+- gps_spoof after-end flags on 22/24 events (predicted >= 18): the real drone
+  flagged after the spoof ends.
+
+### Every missed event (strict)
+| run | id | type | size | duration | why |
+|---|---|---|---|---|---|
+| s1101 | A012 | drift | 187 m | 82 s | under network tolerance, along route |
+| s1101 | A016 | drift | 57 m | 61 s | under every tolerance |
+| s1102 | A021 | position_only | 55 m | 68 s | under every tolerance |
+| s1103 | A021 | position_only | 82 m | 64 s | under every tolerance |
+| s1103 | A024 | position_only | 133 m | 90 s | under network tolerance, along route |
+| s1102 | A034 | replay (re-stamped) | delay 357.5 s | 278 s | **same-timestamp hole, below** |
+| 13 x | gps_spoof | drag 28-180 m | 61-203 s | | under network tolerance (all < 200 m): s1101 A042/A043/A044, s1102 A042/A044/A045/A047, s1103 A041/A042/A044/A046/A047/A048 (s1103 ids are the second set; drags 28-155 m) |
+
+(The pre-registered definition additionally "caught" s1102 A021, s1103 A024
+and 4 gps_spoof events, only via the honest return.)
+
+### Finding: same-timestamp replay is invisible to every check
+A034's delay was 357.5 s and copies arrive delay + 0.5 s after the originals:
+358 s, a whole number of 2 s report periods. So **every replayed copy carried
+exactly the same timestamp as a live message**, 2.4 km away. Each check treated
+it as a re-send of the latest position:
+- movement, dynamics, rss: "time did not increase";
+- duplicate-ID: not newer, so left to the timestamp check (by design);
+- timestamp: not a new position time, so no content test; age 0; not backwards;
+- network: same time as the last message, so it reused that result (OK).
+Combined label on the replayed copies: **Trusted**. A deliberate attacker can
+do this on purpose: copy the live message's timestamp. The gap is that **no check
+owns "same claimed time, different content"**. A natural fix is in the
+timestamp check: a message with the same position time as the newest but a
+different position (beyond noise) is a conflicting duplicate -> fails test 2.
+**Not fixed: it would be post-hoc** and needs a fresh run with new seeds to count.
+
+### Pre-registered recovery test
+| metric | predicted | result |
+|---|---|---|
+| (1) attack rows wrongly cleared | 0-2 | **29** ✘ |
+| (2) attack events lost | 0 | **0** ✔ |
+| (3) real-track rows cleared | > 0 | **320** of 7,727 flagged real-track rows ✔ |
+| decision | OFF (~60%) | **OFF** ✔ |
+
+**Recovery stays off for drones** (and for aircraft). All 29 wrongly cleared rows are on
+**5 jump events**: s1102 A005 (<190 m, 8 rows), A007 (<190 m, 8), A008 (190-400
+m, 3); s1103 A003 (<190 m, 4), A005 (190-400 m, 1), A002 (190-400 m, 5). The
+mechanism was the predicted one: a jump that route and network don't flag. The
+onset report counts as "seen off", then a later fake report lies within the
+widened tolerance (10-60 s gap: 880-2,340 m) and closes the episode. My
+magnitude estimate missed two things:
+- jumps up to ~400 m qualify, not only 145-250 m;
+- after a close, the "recovering" chain discounts every following fake report
+  that continues the previous one, so one wrong close becomes 3-8 rows.
+**Departure then return is not enough evidence when the departure is the
+attack itself.** The same objection as on the Mendeley data, now on drones.

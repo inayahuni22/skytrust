@@ -111,3 +111,16 @@ def continues(anchor, snap):
         tests.append(f"signal within {abs(shift):.1f} dB")
 
     return True, ", ".join(tests) + f", {dt:.0f} s after the anchor"
+
+
+def departs(anchor, snap):
+    """Pre-registered "seen off the track" test (NOTES.md, 2026-12-15): a report with a
+    NEWER position than the anchor, inside the cap, whose position is more than the
+    position tolerance from the anchor's projected track. Failing only on speed or
+    signal, or a stale/missing position, does not count."""
+    if None in (anchor.t, snap.t) or snap.t - anchor.t <= 0:
+        return False
+    if None in (anchor.lat, anchor.lon, anchor.speed, anchor.track, snap.lat, snap.lon):
+        return False
+    _, detail = continues(anchor, snap)
+    return "from the projected track (tolerance" in detail
