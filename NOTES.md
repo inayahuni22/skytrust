@@ -807,3 +807,41 @@ false alarms** (gap max 155 m). Limit: an offset under ~190 m passes.
 drone's own claim). Honest drones, sim half B: **Trusted 35,972 (99.9%)**,
 Consistent 12, Unknown 16, **Suspicious 0**. Aircraft results unchanged (no
 network feed for aircraft: network UNKNOWN).
+
+## Week 3 step 3: attack injector, attacks 1-5 (2026-12-15)
+
+Code: `skytrust/sim/attacks.py`, `scripts/inject_attacks.py`; tests:
+`tests/test_attacks.py`. Attack runs: `data/sim/attacks/<stamp>_s<seed>/`,
+seeds >= 1000 only (the script refuses lower seeds; the honest generator
+refuses higher ones). The attack plan uses its own random stream (seed x 7919),
+separate from the traffic.
+
+**Who transmits:** attacks 1-3 are the **rogue operator** (the real drone sends
+falsified data about itself; rss and network fixes still come from its true
+position). Attacks 4-5 are an **external attacker**: a ground transmitter
+300-1,500 m from the receiver nearest the victim, with its own power offset,
+adding messages alongside the real drone's. It isn't the registered modem, so
+it gets no network fix.
+
+| # | type | what changes | parameter ranges |
+|---|---|---|---|
+| 1 | jump | constant position offset, velocity honest | 100-2,000 m (log-uniform), any bearing |
+| 2 | drift | offset grows, reported velocity faked to match | 0.5-3 m/s up to 100-1,000 m, any bearing |
+| 3 | position_only | same growing offset, velocity honest | as 2 |
+| 4 | clone | victim's track shifted, sent 1 s after each real message | 300-3,000 m (log-uniform), any bearing |
+| 5 | replay | victim's messages from earlier re-broadcast | delay 30-600 s; re-stamped to now or old timestamps (50/50) |
+
+Every event: 60-300 s, starts >= 300 s into the run (baselines exist), one
+event per attacked drone. Ranges come from plausibility, not from what the
+checks catch; they include gentle cases (jumps under the 190 m network
+tolerance, offsets inside the 40 m route limit for a few reports).
+
+**Labels:** `events.csv` (attack_id, type, drone, start, end, all parameters);
+`truth.csv` per message: attack_id, injected, true drone position (empty for
+attacker messages), transmitter position. Events are counted by attack_id.
+Reports get an arrival-time column `time`: replays can carry old timestamps,
+so streams are ordered by arrival, not by what the message claims.
+
+A smoke-test run (seed 1001, 40 events) checked that the injector works. It was
+deleted without running any check on it. **The evaluation uses fresh seeds
+after the predictions are pre-registered.**
