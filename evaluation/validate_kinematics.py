@@ -17,21 +17,13 @@ Usage (from the project root):
 
 import copy
 import math
-import random
 
 import pandas as pd
 
-from common import LABELS, attack_events, load_latest_sim, load_mendeley, run_check
+from common import LABELS, attack_events, load_latest_sim, load_mendeley, run_check, split_ids
 from skytrust.checks.kinematics import PROFILES, KinematicsCheck
 
 MARGIN = 1.5
-SEED = 7
-
-
-def split_ids(ids):
-    ids = sorted(set(ids))
-    random.Random(SEED).shuffle(ids)
-    return set(ids[: len(ids) // 2]), set(ids[len(ids) // 2:])
 
 
 def measure(df, vehicle):

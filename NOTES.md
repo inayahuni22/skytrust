@@ -329,3 +329,146 @@ offset and noise above; injected attacks transmit from the attacker's location.
 - Multilateration from several receivers as a stronger independent position:
   one receiver's rss curve can be matched by an attacker controlling transmit
   power; several receivers at different spots cannot easily be matched at once.
+
+## RSS check: receiver fit and split-half tolerances (2026-12-12)
+
+Script: `evaluation/fit_receiver_rss.py`. Legit rows only, halves split by ID
+(seed 7, the same halves as the kinematics check, via `common.split_ids`).
+
+**Usable rows:** airborne, position + altitude present, rss valid (-100 to
+-20 dB), position at most 15 s old, rss not an exact repeat. The probes had
+compared fresh rss against stale positions (legit p90 position age 133 s); with
+stale positions removed, the step-shift tail drops from p99.9 10.2 dB (probe 4)
+to 4.4 dB (half A). Half A: 3,081 usable rows, 110 aircraft; half B: 3,392, 120.
+
+**Receiver and curve:**
+
+| | receiver | corr | slope dB/decade | intercept |
+|---|---|---|---|---|
+| half A (used) | 40.672 N, 73.398 W | -0.924 | -17.13 | -4.36 |
+| half B (own fit) | 40.705 N, 73.432 W | -0.902 | -18.60 | +1.88 |
+
+B's receiver lands 4.7 km from A's. A's curve on B: residual median -0.37 dB.
+
+**Step tolerance (half A):** single-report |shift| p99.9 4.37 dB; 2-in-a-row
+statistic p99.9 3.44, max 5.96 -> **5.5 dB**. On half B: 16 of 3,005 reports
+over, on **4 aircraft**, max 17.1 dB. All four are slow (30-70 m/s), below 600 m
+and 2-17 km from the receiver (approach/departure near it): rss ramps smoothly
+20-28 dB over 60-90 s while the free-space curve predicts little change. Ground
+reflections and the antenna pattern at low elevation angles break the free-space
+model there. A's 110 aircraft happened to contain milder cases. This is a
+real limit of a single-receiver free-space model, not noise.
+
+**Track threshold (half A):** 858 testable windows on only 37 aircraft (heavily
+overlapping). Window slopes p0.1 -38.0, p50 -18.3, p99.9 +13.9, max +19.8.
+Deviation p99.9 31.1 x 1.5 -> flag only if slope > **+29.9 dB/decade**: above 0,
+so a flat ghost (slope ~ -0.8) would pass. Over a 0.15-decade distance change,
+rss noise of a few dB already swings the slope by tens of dB/decade. Recorded,
+not tuned: with this window the track sub-check cannot separate a flat signal
+from honest traffic. (Half B: 1 of 831 windows above it, slope 38.0.)
+
+## RSS check (step test, option a) (2026-12-15)
+
+Check: `skytrust/checks/rss.py`; validation: `evaluation/validate_rss.py`.
+Design chosen: **5.5 dB step, 2 reports in a row, baseline frozen up to 300 s,
+no track sub-check.** Per aircraft: residual = measured rss - curve at the claimed
+distance; baseline = median of its own residuals over the last 60 s (>= 3
+reports); flag a shift > 5.5 dB on 2 reports in a row in the same direction.
+When a shift starts, the baseline is frozen at its pre-shift value so a sustained
+attack doesn't become its own baseline after 60 s; the freeze ends when the
+signal returns, or after 300 s (the new level is then accepted, same trade-off
+as the movement check's sticky window). The track sub-check was dropped: its
+threshold came out above 0 dB/decade (see the fit section above).
+
+### Main result (near-ground gate off, the default)
+
+**False alarms on legit half B (never used to derive): 26 rows = 6 flagged
+stretches on 4 of 127 aircraft.** All four are the low, slow aircraft near the
+receiver already seen in the fit (91-556 m, 3-16 km, ~50 m/s, shifts 8-21 dB).
+Half A (reference): 6 rows on 1 aircraft (acb10a, 2,842 m, 9 km, +7.4 dB). It's
+from the half the tolerance was derived on but still flagged, because the
+check's statistic (frozen baseline, excludes over-tolerance reports) is not
+exactly the fit's.
+
+**Attacks, per event, constants unchanged:**
+
+| | events | caught | delay median | delay max |
+|---|---|---|---|---|
+| path modification | 60 | 5 (8%) | 10 s | 280 s |
+| ghost aircraft | 22 | 21 (95%) | 320 s | 1,780 s |
+| velocity drift | 117 | 52 (44%) | 10 s | 620 s |
+
+Mixed stream: 119 legit rows flagged, 87 on attacked aircraft (the signal
+returning to its own level when an attack ends: same "which side is real"
+problem as the other checks), the other 32 are the half A/B cases above.
+
+Ghost: the 95% is **not** a real-world estimate. The dataset's ghosts have rss
+in a flat band while their positions scatter ~10 km per report, so the residual
+jumps. They take a median 320 s to catch and the movement check already catches
+all 22. A ghost from a real transmitter with a smooth track has its own level
+as its baseline and would pass.
+
+### Four checks together, per event (gate off)
+
+| | events | movement | dynamics | kinematics | rss | **rss-only** | any of 3 | any of 4 |
+|---|---|---|---|---|---|---|---|---|
+| path modification | 60 | 9 | 11 | 6 | 5 | **3** | 13 | 16 |
+| ghost aircraft | 22 | 22 | 22 | 22 | 21 | **0** | 22 | 22 |
+| velocity drift | 117 | 3 | 69 | 51 | 52 | **5** | 77 | 82 |
+
+What only rss catches (inspected one by one):
+- **Velocity drift, 5 events, real.** All at cruise altitude (8.5-13.5 km),
+  11-83 km from the receiver, flagged 10-20 s after onset with shifts of 9-19 dB,
+  and they stay flagged for most of the attack (e.g. 25 of 26 rows). The fake
+  velocity was physically possible and self-consistent, so the motion checks
+  saw nothing, but the signal came from a different transmitter. This is the
+  kind of attack the independent source exists for.
+- **Path modification, 1 clear (a060ae):** 9,197 m, flagged 10 s in, 8 of 9 rows.
+- **Path modification, 1 plausible (899104):** flagged 280 s in, 4.3 km from the
+  receiver. Close in, a few km of fake offset does change the expected rss by
+  several dB (unlike at 50 km), so this may be real physics.
+- **Path modification, 1 doubtful (a1452b):** 282 m, 14.5 km from the receiver,
+  inside the low-and-close zone where honest aircraft also get flagged. Don't
+  count it as a detection.
+
+So honestly: rss adds **5 velocity-drift events and 1-2 path modifications** on
+this dataset. Overall: path modification 13 -> 14-15 of 60, velocity drift
+77 -> 82 of 117.
+
+### Post-hoc rule, chosen after seeing half B: near-ground gate
+
+`near_ground_gate=True`: UNKNOWN when altitude < 1,000 m AND ground range to
+the receiver < 20 km. **The rule and its numbers were chosen after seeing half
+B's false alarms, so half B is no longer an independent test of it.** Recorded
+for comparison; off by default.
+
+| | gate off (main) | gate on (post-hoc) |
+|---|---|---|
+| half B false alarms | 26 rows, 4 aircraft | **0** |
+| half A false alarms | 6 rows, 1 aircraft | 6 rows, 1 aircraft |
+| half B rows judged OK (coverage) | 2,970 | 2,662 (-10%) |
+| path modification events | 5 | 5 |
+| ghost events | 21 | 17 |
+| velocity drift events | 52 | 50 |
+| legit rows flagged, mixed stream | 119 | 87 |
+
+To use it as a real result it would need fresh legit data (e.g. our own
+receiver).
+
+### Limitation: transmit power
+
+The check notices a *change* in signal level relative to the aircraft's own
+recent level. An attacker who controls their transmit power can beat it:
+- **Match the level at the start.** If the injected messages arrive at the same
+  strength as the real aircraft's (possible with one receiver at a known spot),
+  there is no step. The dataset's path-modification generator did exactly this
+  by accident (kept the real rss), hence only 5 of 60.
+- **Ramp slowly.** The 60 s median follows a gradual change. Tested
+  (`test_gradual_power_ramp_passes`): 1 dB per 10 s report (6 dB/min, 24 dB in
+  4 min) stays ~3.5 dB above the median and is never flagged; 2 dB per report is
+  caught.
+- **Ghosts** have no honest baseline: a new ID's first level is its baseline.
+- **Wait 300 s.** After the freeze expires the new level is accepted.
+One receiver gives one equation; power is a free variable to the attacker.
+Several receivers at different spots (multilateration / rss ratios) remove
+that freedom: see Future work.

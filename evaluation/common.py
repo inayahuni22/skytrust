@@ -1,5 +1,6 @@
 """Shared helpers for the evaluation scripts."""
 
+import random
 import sys
 from pathlib import Path
 
@@ -12,6 +13,14 @@ if str(ROOT) not in sys.path:
 DATASET = ROOT / "data" / "raw" / "adsb_injection" / "Dataset.csv"
 SIM_DIR = ROOT / "data" / "sim"
 LABELS = {0: "legit", 1: "path modification", 2: "ghost aircraft", 3: "velocity drift"}
+SPLIT_SEED = 7   # every split-half validation uses the same halves
+
+
+def split_ids(ids, seed=SPLIT_SEED):
+    """Split IDs into two fixed halves (A derives tolerances, B confirms them)."""
+    ids = sorted(set(ids))
+    random.Random(seed).shuffle(ids)
+    return set(ids[: len(ids) // 2]), set(ids[len(ids) // 2:])
 
 
 def load_mendeley():
