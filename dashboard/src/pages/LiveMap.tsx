@@ -1,68 +1,157 @@
-// Live map. Step 4 draws the real map (zones, receivers, routes, dots, trails)
-// and loops the clean replay. For now: the map layers and a label count of the
-// clean replay, which proves the static data loads end to end.
+// Live map. The deployed demo has no live feed, so this page loops the clean
+// replay (ten drones on their filed routes, no attack) at real-time speed.
+// Every dot colour and label comes from the Python check engine's report;
+// the page only picks which moment of the replay to show.
+
+import { useMemo } from "react";
 
 import { dataSource } from "../data";
 import type { Label, MapLayers, Replay } from "../data/types";
 import { useAsync } from "../useAsync";
-import { ComingNext, Legend, Loaded, PageHeader, Panel, Stat } from "../components/ui";
-import { LABEL_STYLE } from "../labels";
+import { Loaded } from "../components/ui";
+import { AirspaceMap } from "../components/AirspaceMap";
+import { LABEL_HEX, LABEL_TEXT } from "../labels";
+import { buildTracks, snapshotAt, useLoopClock } from "../playback";
+
+const TRAIL_S = 60;
 
 async function loadLive(): Promise<{ map: MapLayers; clean: Replay }> {
   const [map, clean] = await Promise.all([dataSource.getMap(), dataSource.getReplay("clean")]);
   return { map, clean };
 }
 
-export function LiveMap() {
-  const state = useAsync(loadLive);
+/** "HH:MM:SS" in UTC for a unix time in seconds. */
+function utc(unixS: number): string {
+  return new Date(unixS * 1000).toISOString().slice(11, 19);
+}
+
+/** "MM:SS" for a duration in seconds. */
+function mmss(s: number): string {
+  const m = Math.floor(s / 60);
+  return `${String(m).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+}
+
+function InlineLegend() {
+  const order: Label[] = ["trusted", "trusted_consistent", "unknown", "suspicious"];
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+      {order.map((l) => (
+        <span key={l} className="flex items-center gap-1.5" style={{ color: LABEL_HEX[l] }}>
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: LABEL_HEX[l] }} />
+          {LABEL_TEXT[l]}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function LabelBadge({ label }: { label: Label }) {
+  const c = LABEL_HEX[label];
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] font-medium"
+      style={{ color: c, borderColor: `${c}66`, background: `${c}14` }}
+    >
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: c }} />
+      {LABEL_TEXT[label]}
+    </span>
+  );
+}
+
+function LiveView({ map, clean }: { map: MapLayers; clean: Replay }) {
+  const tracks = useMemo(() => buildTracks(clean), [clean]);
+  const t = useLoopClock(clean.duration_s);
+  const aircraft = snapshotAt(tracks, t, TRAIL_S);
+  const zones = map.no_fly_zones.map((z) => z.name).join(" and ");
+
   return (
     <>
-      <PageHeader title="Live map" sub="Drone traffic over Dubai, each report labelled by the check engine." />
-      <Loaded state={state}>
-        {({ map, clean }) => {
-          // Count the labels Python assigned (display only, nothing is re-decided).
-          const counts: Record<Label, number> = { trusted: 0, trusted_consistent: 0, unknown: 0, suspicious: 0 };
-          for (const r of clean.reports) counts[r.label] += 1;
-          return (
-            <div className="grid gap-4 xl:grid-cols-[1fr_300px]">
-              <Panel title="Airspace · Dubai" right={<Legend labels={map.labels} />}>
-                <div className="grid-bg flex aspect-[16/9] min-h-64 flex-col items-center justify-center gap-3 rounded-md border border-ink-700 bg-ink-950 p-6 text-center">
-                  <div className="font-mono text-xs text-ink-500">
-                    lat {map.bbox.lat[0]}–{map.bbox.lat[1]} · lon {map.bbox.lon[0]}–{map.bbox.lon[1]}
-                  </div>
-                  <ComingNext step={4}>
-                    Map with no-fly zones, receivers, filed routes and coloured aircraft. It will loop the clean replay.
-                  </ComingNext>
-                </div>
-              </Panel>
+      {/* Page header, as in the prototype: breadcrumb, title, sub, status on the right. */}
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-500">
+            Airspace operations / Live traffic
+          </div>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink-100">Live map</h1>
+          <p className="mt-0.5 text-sm text-ink-300">Dubai airspace · trust labels for every position report</p>
+        </div>
+        <div className="flex items-center gap-2 rounded-md border border-ink-700 bg-ink-900 px-3 py-2 font-mono text-xs text-ink-300">
+          <svg width="10" height="10" viewBox="0 0 10 10" className="text-trusted" aria-hidden>
+            <path d="M1 0.5v9l8-4.5z" fill="currentColor" />
+          </svg>
+          <span>Clean replay · loop</span>
+          <span className="text-ink-500">|</span>
+          <span className="text-ink-100">{mmss(t)}</span>
+          <span className="text-ink-500">/ {mmss(clean.duration_s)}</span>
+        </div>
+      </div>
 
-              <div className="flex flex-col gap-4">
-                <Stat label="Aircraft" value={clean.aircraft.length} sub={`${clean.duration_s} s clean replay`} />
-                <Stat label="Reports checked" value={clean.reports.length.toLocaleString()} sub={`${map.checks.length} checks per report`} />
-                <Panel title="Labels in this replay">
-                  <ul className="space-y-1.5 text-sm">
-                    {(Object.keys(counts) as Label[]).map((l) => (
-                      <li key={l} className="flex items-center justify-between">
-                        <span className="flex items-center gap-2 text-ink-300">
-                          <span className={`h-2 w-2 rounded-full ${LABEL_STYLE[l].dot}`} />
-                          {map.labels[l]}
-                        </span>
-                        <span className={`font-mono ${LABEL_STYLE[l].text}`}>{counts[l]}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </Panel>
-                <Panel title="Map layers">
-                  <ul className="space-y-1 text-sm text-ink-300">
-                    <li>{map.receivers.length} receivers ({map.receivers.map((r) => r.id).join(", ")})</li>
-                    <li>No-fly zones: {map.no_fly_zones.map((z) => `${z.name} ${z.radius_m / 1000} km`).join(", ")}</li>
-                  </ul>
-                </Panel>
-              </div>
-            </div>
-          );
-        }}
-      </Loaded>
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+        {/* Map column */}
+        <section className="min-w-0">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink-100">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-ink-300" aria-hidden>
+                <path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z" />
+                <circle cx="12" cy="9" r="2.5" />
+              </svg>
+              Dubai airspace
+            </h2>
+            <InlineLegend />
+          </div>
+          <div className="h-[clamp(360px,62vh,640px)] overflow-hidden rounded-lg border border-ink-700">
+            <AirspaceMap layers={map} replay={clean} aircraft={aircraft} labels={map.labels} />
+          </div>
+          <div className="mt-2 flex flex-wrap justify-between gap-2 text-[11px] text-ink-500">
+            <span>
+              {zones} no-fly zones (red) · {map.receivers.length} receivers (grey rings) · dashed lines are filed routes ·
+              trails show the last {TRAIL_S} s
+            </span>
+            <span className="font-mono">{aircraft.length} tracked drones</span>
+          </div>
+        </section>
+
+        {/* Tracked aircraft, styled like the prototype's alert list. */}
+        <section>
+          <div className="mb-2.5 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-ink-100">Tracked aircraft</h2>
+            <span className="font-mono text-[11px] text-ink-500">{aircraft.length} in view</span>
+          </div>
+          <ul className="max-h-[clamp(360px,62vh,640px)] divide-y divide-ink-700 overflow-y-auto border-y border-ink-700 pr-1">
+            {aircraft.map((a) => (
+              <li key={a.id} className="py-3">
+                <div className="flex items-center justify-between">
+                  <LabelBadge label={a.current.label} />
+                  <span className="font-mono text-[11px] text-ink-500">{utc(clean.t0 + a.current.t)} UTC</span>
+                </div>
+                <div className="mt-1.5 font-mono text-xs font-semibold text-ink-100">{a.id}</div>
+                <div className="mt-0.5 text-xs text-ink-300">
+                  {a.callsign}
+                  {a.current.alt !== null && <span className="text-ink-500"> · {Math.round(a.current.alt)} m</span>}
+                  <span className="text-ink-500">
+                    {" "}· {a.current.lat!.toFixed(4)}, {a.current.lon!.toFixed(4)}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-[11px] leading-relaxed text-ink-500">
+            Labels come from the Python check engine; this page only displays them. Unknown means missing
+            evidence, not an attack.
+          </p>
+        </section>
+      </div>
+
+      <footer className="mt-6 flex flex-wrap justify-between gap-2 border-t border-ink-700 pt-3 font-mono text-[10px] uppercase tracking-wider text-ink-500">
+        <span>Simulated feed · Dubai airspace</span>
+        <span>SkyTrust advises. A person decides.</span>
+        <span>SkyTrust v0.1</span>
+      </footer>
     </>
   );
+}
+
+export function LiveMap() {
+  const state = useAsync(loadLive);
+  return <Loaded state={state}>{(data) => <LiveView {...data} />}</Loaded>;
 }

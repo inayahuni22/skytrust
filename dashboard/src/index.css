@@ -35,3 +35,44 @@ body {
     linear-gradient(to bottom, rgb(34 211 238 / 0.035) 1px, transparent 1px);
   background-size: 32px 32px;
 }
+
+/* ---------- Leaflet map, restyled for the dark console ---------- */
+.st-map.leaflet-container {
+  background: #0a0e15;           /* shows while tiles load */
+  font-family: var(--font-sans);
+}
+.st-map .leaflet-bar {
+  border: 1px solid var(--color-ink-700);
+  box-shadow: none;
+}
+.st-map .leaflet-bar a {
+  background: var(--color-ink-900);
+  color: var(--color-ink-100);
+  border-bottom-color: var(--color-ink-700);
+}
+.st-map .leaflet-bar a:hover { background: var(--color-ink-850); }
+.st-map .leaflet-control-attribution {
+  background: rgb(6 10 18 / 0.75);
+  color: var(--color-ink-500);
+  font-size: 10px;
+}
+.st-map .leaflet-control-attribution a { color: var(--color-ink-300); }
+/* divIcon wrappers: no default white box */
+.st-map-glyph { background: none; border: none; white-space: nowrap; }
+
+.st-tooltip.leaflet-tooltip {
+  background: var(--color-ink-900);
+  border: 1px solid var(--color-ink-700);
+  border-radius: 6px;
+  color: var(--color-ink-100);
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 6px 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.5);
+}
+.st-tooltip.leaflet-tooltip-top::before { border-top-color: var(--color-ink-700); }
+.st-tooltip.leaflet-tooltip-bottom::before { border-bottom-color: var(--color-ink-700); }
+.st-tooltip.leaflet-tooltip-left::before { border-left-color: var(--color-ink-700); }
+.st-tooltip.leaflet-tooltip-right::before { border-right-color: var(--color-ink-700); }
+/* Esri fallback basemap is lighter than CARTO dark_all: darken it to match. */
+.st-tiles-dim { filter: brightness(0.62) contrast(1.08); }

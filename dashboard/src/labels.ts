@@ -10,6 +10,14 @@ export const LABEL_STYLE: Record<Label, { dot: string; text: string; ring: strin
   suspicious: { dot: "bg-suspicious", text: "text-suspicious", ring: "ring-suspicious/30" },
 };
 
+/** The same colours as hex, for Leaflet layers (keep in step with index.css @theme). */
+export const LABEL_HEX: Record<Label, string> = {
+  trusted: "#34d399",
+  trusted_consistent: "#2dd4bf",
+  unknown: "#94a3b8",
+  suspicious: "#f43f5e",
+};
+
 /** Fallback text if map.json hasn't loaded yet. */
 export const LABEL_TEXT: Record<Label, string> = {
   trusted: "Trusted",

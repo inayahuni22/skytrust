@@ -86,7 +86,9 @@ Build order (one commit per step):
 3. [done] dashboard scaffold (Vite/TS/Tailwind, layout, staticSource); deploy to Vercel early.
        Hash routes #/live #/lab #/alerts #/results #/about; pages show real data with
        "Step N" placeholders. Vercel: root dashboard/, Vite preset, npm run build, dist.
-4. [ ] map: zones, receivers, routes, coloured dots, trails, hover; Live map loops the clean replay
+4. [done] map: zones, receivers, routes, coloured dots, trails, hover; Live map loops the clean replay.
+       CARTO raster tiles need a free key since 25 Sep 2026: set VITE_CARTO_KEY (Vercel env,
+       domain-restricted); without it the map falls back to keyless Esri World Dark Gray.
 5. [ ] playback + Attack lab: picker, play/pause, 1x/4x/16x, scrubber with start/end/caught markers
 6. [ ] Alerts: episode list with severity; detail = 8-check verdict table + episode timeline
 7. [ ] Results page: Recharts charts + tables from results.json (misses, post-hoc separate)
