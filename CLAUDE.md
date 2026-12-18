@@ -45,6 +45,50 @@ It never controls anything. Not affiliated with any aviation authority.
 Week 1 data -> Week 2 check engine -> Week 3 attacks + evaluation (rules only) ->
 Week 4 API + dashboard -> Week 5 deploy, README, demo video.
 
+## Week 4 plan: API + dashboard (agreed 2026-12-18)
+Constraint: the deployed demo works instantly and free, no sleeping backend. So the
+deployed site is STATIC (precomputed JSON); FastAPI is for local use only.
+
+Decisions:
+- Hosting: Vercel. Frontend: React + Vite + TypeScript in dashboard/, react-leaflet
+  (CARTO dark tiles), Tailwind, Recharts. Dark control-room style from the hackathon
+  prototype, SkyTrust branding only (no "dans"), top-bar tags "Simulated data" /
+  "Advisory only" plus the active source.
+- The frontend never decides a label; every label/reason comes from Python.
+- JSON format: skytrust/serialize.py (shared by the export script and the API).
+  Exports go to dashboard/public/data/ (committed; root /data/ stays ignored):
+  results.json, map.json, replays/index.json, replays/<id>.json.
+- Alert episodes are DISPLAY ONLY: a stretch of Suspicious reports on one ID,
+  ended by a gap > 10 s. Not the combiner's recovery episodes (recovery stays off).
+- Severity (display only): high = rss/network flagged or 2+ checks; medium = one
+  self-consistency check. Unknown is never an alert.
+- 10 replays, chosen by fixed rule: clean; for jump, drift, position_only, clone,
+  replay, gps_spoof the strictly caught headline event (seeds 1101-1103) whose delay
+  is closest to its type's median; replay_sametime the same way from seeds
+  1201-1203 (marked post-hoc); gps_spoof_missed and position_only_missed = the
+  largest missed drag/offset. Combiner runs on the FULL run (checks keep state),
+  then a window (attack start - 90 s to end + 90 s) is cut; victim + 9 nearest clean
+  drones. Export asserts each replay's outcome matches the evaluation CSV.
+  Size test: every JSON file < 1 MB.
+- Source switch: build-time env VITE_DATA_SOURCE=static|api (default static),
+  VITE_API_URL for api. One DataSource interface, staticSource + apiSource.
+- API (local): GET /api/health, /api/replays, /api/replays/{id}, /api/results,
+  /api/live?since=t (same report shape). SKYTRUST_LIVE=sim|adsb; adsb polls
+  adsb.lol every 180 s (<= 480 requests/day). Dashboard polls every 2 s.
+
+Build order (one commit per step):
+1. [done] serialize.py + results.json export (scripts/export_dashboard.py results) + tests
+2. [ ] replay export (scripts/export_dashboard.py replays): selection rule, window,
+       episodes, truth tags, map.json, size test; commit the JSON
+3. [ ] dashboard scaffold (Vite/TS/Tailwind, layout, staticSource); deploy to Vercel early
+4. [ ] map: zones, receivers, routes, coloured dots, trails, hover; Live map loops the clean replay
+5. [ ] playback + Attack lab: picker, play/pause, 1x/4x/16x, scrubber with start/end/caught markers
+6. [ ] Alerts: episode list with severity; detail = 8-check verdict table + episode timeline
+7. [ ] Results page: Recharts charts + tables from results.json (misses, post-hoc separate)
+8. [ ] FastAPI: health, replays, results endpoints + tests
+9. [ ] live sources (sim, adsb), /api/live, apiSource + env switch
+10. [ ] polish: loading/empty/error states, README run + deploy section
+
 ## Environment
 Windows, PowerShell, VS Code, Python venv in .venv.
 Project lives at C:\Users\inaya\Projects\skytrust.

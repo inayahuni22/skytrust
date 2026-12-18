@@ -1,8 +1,9 @@
 # Python virtual environment
 .venv/
 
-# Collected / generated data (can be large; regenerate with scripts)
-data/
+# Collected / generated data (can be large; regenerate with scripts).
+# Anchored to the root: dashboard/public/data/ (small exported JSON) IS committed.
+/data/
 
 # Python cache
 __pycache__/
