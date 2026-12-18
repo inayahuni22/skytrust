@@ -2,6 +2,7 @@
 Export the static data the dashboard reads (Week 4).
 
     python scripts/export_dashboard.py results   -> dashboard/public/data/results.json
+    python scripts/export_dashboard.py replays   -> dashboard/public/data/replays/*.json, map.json
 
 results.json is the evaluation for the Results page. Every number that the
 evaluation CSVs hold is COMPUTED from them here (data/sim/attacks/):
@@ -13,6 +14,25 @@ A few numbers exist only in NOTES.md (predictions, the Mendeley aircraft runs,
 the recovery test, the post-hoc rule-off counts). Those are typed in below, each
 with the NOTES.md section it comes from, and marked "source" in the JSON.
 Nothing is re-run or tuned: this only reads finished results.
+
+Replays are short excerpts of the attack runs for the map and the Attack lab.
+Which events become replays is a FIXED RULE, so nothing is cherry-picked:
+  - per headline type (seeds 1101-1103): the strictly caught event whose delay is
+    closest to that type's median delay (ties: run, then attack id);
+  - replay_sametime: the same rule on the post-hoc seeds 1201-1203 (marked post-hoc);
+  - gps_spoof_missed, position_only_missed: the missed event with the LARGEST
+    drag / offset (the nearest miss, the most informative one);
+  - clean: the first 10 never-attacked drones of seed 1101, 600 s from 900 s in.
+How a replay is made:
+  1. ALL checks + combiner run over the WHOLE run in arrival order (the checks keep
+     state, so running them on an excerpt would give different verdicts);
+  2. the excerpt is cut afterwards: attack start - 90 s to attack end + 90 s, the
+     victim plus the 9 never-attacked drones nearest to it;
+  3. ground truth is attached only then (truth.csv), as a "truth" tag;
+  4. the excerpt's outcome (caught or not, delay) must equal the evaluation CSV,
+     or the export stops: the replay shows exactly what was measured.
+The code that runs is today's (same-timestamp rule on). For the headline events
+chosen here that rule changes nothing; step 4 would catch it if it did.
 """
 
 import argparse
@@ -24,7 +44,11 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from skytrust.serialize import CHECKS, SCHEMA  # noqa: E402
+from skytrust.checks.route import load_routes  # noqa: E402
+from skytrust.combiner import DISPLAY, Combiner  # noqa: E402
+from skytrust.serialize import CHECKS, SCHEMA, alert_episodes, flagged_checks, report_entry  # noqa: E402
+from skytrust.sim.drones import AIRPORTS, NO_FLY_RADIUS_M  # noqa: E402
+from skytrust.sim.radio import RANGE_M, RECEIVERS  # noqa: E402
 
 ATTACK_DIR = ROOT / "data" / "sim" / "attacks"
 OUT_DIR = ROOT / "dashboard" / "public" / "data"
@@ -248,17 +272,243 @@ def build_results():
     }
 
 
-def write_json(obj, path):
+# --- replays ---------------------------------------------------------------------------
+
+MARGIN_S = 90.0               # replay window: attack start - 90 s to attack end + 90 s
+N_BACKGROUND = 9              # never-attacked drones shown around the victim
+CLEAN = {"seed": "1101", "drones": 10, "from_s": 900.0, "duration_s": 600.0}
+MAX_FILE_BYTES = 1_000_000    # keep the static site light
+REPLAY_ORDER = ["clean", "jump", "drift", "position_only", "position_only_missed", "clone", "replay",
+                "replay_sametime", "gps_spoof", "gps_spoof_missed"]
+SUMMARIES = {
+    "clean": "Ten drones flying their filed routes, no attack. Nothing should be flagged.",
+    "jump": "A rogue operator shifts its own reported position by a fixed offset; the velocity "
+            "stays honest.",
+    "drift": "A rogue operator lets its reported position drift away slowly and fakes the velocity "
+             "to match, so the track stays self-consistent.",
+    "position_only": "A rogue operator lets its reported position drift away slowly; the velocity "
+                     "is left honest.",
+    "clone": "A ground transmitter sends the victim's ID with a shifted copy of its track, "
+             "alongside the real drone.",
+    "replay": "A ground transmitter re-broadcasts the victim's own messages from minutes earlier, "
+              "alongside the real drone.",
+    "replay_sametime": "A ground transmitter re-broadcasts earlier messages, each stamped with the "
+                       "exact timestamp of the live message it follows.",
+    "gps_spoof": "A spoofer drags the drone's GPS fix slowly. The autopilot follows the fake fix, so "
+                 "the real drone leaves its route while its reports stay on it; only independent "
+                 "evidence (the network position) can see it.",
+}
+
+
+def replay_title(kind, p, size, missed):
+    t = {"jump": f"Position jump, {p.get('offset_m', 0):.0f} m",
+         "drift": f"Slow drift, velocity faked, {size:.0f} m",
+         "position_only": f"Slow drift, position only, {size:.0f} m",
+         "clone": f"Cloned ID, shifted {p.get('shift_m', 0):.0f} m",
+         "replay": f"Replay, {p.get('delay_s', 0):.0f} s old, "
+                   + ("re-stamped" if p.get("restamp") else "old timestamps"),
+         "replay_sametime": f"Replay with live timestamps, {p.get('delay_s', 0):.0f} s old",
+         "gps_spoof": f"GPS spoof, dragged {size:.0f} m"}[kind]
+    return t + (" (missed)" if missed else "")
+
+
+def _closest_to_median(d):
+    """The strictly caught event whose delay is closest to the median (ties: run, attack id)."""
+    caught = d[d.caught_strict]
+    dist = (caught.delay_strict_s - caught.delay_strict_s.median()).abs()
+    return caught.assign(_dist=dist).sort_values(["_dist", "run", "attack_id"]).iloc[0]
+
+
+def _largest_miss(d):
+    missed = d[~d.caught_strict]
+    return missed.sort_values(["size_m", "run", "attack_id"], ascending=[False, True, True]).iloc[0]
+
+
+def pick_events():
+    """{replay id: (event row, posthoc)} by the fixed rule in the module docstring."""
+    head, post = load_headline_events(), load_posthoc_events()
+    picks = {t: (_closest_to_median(head[head.type == t]), False) for t in HEADLINE_TYPES}
+    picks["replay_sametime"] = (_closest_to_median(post[post.type == "replay_sametime"]), True)
+    for t in ("gps_spoof", "position_only"):
+        picks[f"{t}_missed"] = (_largest_miss(head[head.type == t]), False)
+    return picks
+
+
+def nearest_clean(reports, clean_ids, victim, window, n):
+    """The n never-attacked drones whose mean position in the window is nearest the victim's."""
+    w = reports[(reports.time >= window[0]) & (reports.time <= window[1])]
+    centre = w[w.icao24 == victim][["latitude", "longitude"]].mean()
+    m = w[w.icao24.isin(clean_ids)].groupby("icao24")[["latitude", "longitude"]].mean()
+    d2 = (m.latitude - centre.latitude) ** 2 + ((m.longitude - centre.longitude) * 0.906) ** 2  # cos 25 deg
+    return list(d2.sort_values().index[:n])
+
+
+def process_run(path, specs):
+    """Run every check over the whole run, keep the report entries each replay needs."""
+    reports = pd.read_csv(path / "reports.csv").sort_values("time", kind="stable").reset_index(drop=True)
+    route_rows = pd.read_csv(path / "routes.csv")
+    network = pd.read_csv(path / "network.csv").to_dict("records")
+    truth = pd.read_csv(path / "truth.csv", usecols=["msg_id", "injected"])
+    injected = set(truth.msg_id[truth.injected.astype(str) == "True"])
+    events = pd.read_csv(path / "events.csv")
+    clean_ids = sorted(set(reports.icao24) - set(events.icao24))
+
+    for s in specs:
+        if s["victim"] is None:            # the clean replay
+            t_min = reports.time.min()
+            s["window"] = (t_min + CLEAN["from_s"], t_min + CLEAN["from_s"] + CLEAN["duration_s"])
+            s["ids"] = clean_ids[:CLEAN["drones"]]
+        else:
+            s["ids"] = [s["victim"]] + nearest_clean(reports, clean_ids, s["victim"], s["window"], N_BACKGROUND)
+        s["entries"], s["routes_seen"], s["callsigns"] = [], {i: set() for i in s["ids"]}, {}
+        s["id_set"] = set(s["ids"])
+
+    comb = Combiner(routes=load_routes(route_rows.to_dict("records")), network=network)
+    for rep in reports.to_dict("records"):
+        decision = comb.process(rep)              # checks see the report only, never the truth
+        icao, t = rep["icao24"], rep["time"]
+        for s in specs:
+            lo, hi = s["window"]
+            if icao not in s["id_set"] or not lo <= t <= hi:
+                continue
+            victim = icao == s["victim"]
+            truth_tag = ("injected" if rep["msg_id"] in injected
+                         else "after_attack" if victim and t > s["event"].end else "honest")
+            s["entries"].append(report_entry(rep, decision, lo, full=victim, truth=truth_tag))
+            s["callsigns"][icao] = rep["callsign"]
+            if isinstance(rep.get("route_id"), str):
+                s["routes_seen"][icao].add(rep["route_id"])
+    events["params"] = events.params.map(json.loads)
+    params = dict(zip(events.attack_id, events.params))
+    return [build_replay(s, route_rows, params) for s in specs]
+
+
+def route_json(route_rows, route_ids):
+    out = {}
+    for rid in sorted(route_ids):
+        r = route_rows[route_rows.route_id == rid].sort_values("seq")
+        out[rid] = {"corridor_m": float(r.corridor_m.iloc[0]),
+                    "points": [[round(a, 5), round(b, 5)] for a, b in zip(r.latitude, r.longitude)]}
+    return out
+
+
+def verify_outcome(s, entries, start):
+    """The excerpt must show exactly what the evaluation measured (strict count)."""
+    e, victim = s["event"], s["victim"]
+    inj = [x for x in entries if x["id"] == victim and x["truth"] == "injected"]
+    flagged = [x for x in inj if x["label"] == "suspicious"]
+    caught = bool(flagged)
+    delay = round(flagged[0]["t"] - start, 1) if caught else None
+    checks = [c for c in CHECKS if any(c in flagged_checks(x["v"]) for x in inj)]
+    want_checks = [c for c in CHECKS if bool(getattr(e, f"strict_{c}"))]
+    if caught != bool(e.caught_strict) or checks != want_checks or (
+            caught and abs(delay - e.delay_strict_s) > 0.15):
+        raise SystemExit(f"{s['id']}: replay disagrees with the evaluation ({e.run} {e.attack_id}): "
+                         f"caught {caught} vs {e.caught_strict}, delay {delay} vs {e.delay_strict_s}, "
+                         f"checks {checks} vs {want_checks}")
+    return caught, delay, checks
+
+
+def build_replay(s, route_rows, params):
+    lo, hi = s["window"]
+    entries = s["entries"]
+    replay = {"schema": SCHEMA, "id": s["id"], "type": s["type"], "posthoc": s["posthoc"],
+              "summary": SUMMARIES[s["type"]],
+              "source": {"run": s["run"], "seed": int(seed_of(s["run"])),
+                         "rules": "thresholds frozen at 35b1c6e; same-timestamp rule on; recovery off"},
+              "t0": round(lo, 1), "duration_s": round(hi - lo, 1), "checks": CHECKS,
+              "aircraft": [{"id": i, "callsign": s["callsigns"].get(i), "kind": "drone",
+                            "role": "victim" if i == s["victim"] else "background",
+                            "routes": sorted(s["routes_seen"][i])} for i in s["ids"]],
+              "routes": route_json(route_rows, set().union(*s["routes_seen"].values()))}
+    episodes = alert_episodes(entries)
+
+    if s["victim"] is None:
+        replay.update(title="Clean traffic, no attack", attack=None, events=[],
+                      outcome={"suspicious_reports": sum(x["label"] == "suspicious" for x in entries)})
+    else:
+        e = s["event"]
+        p = params[e.attack_id]
+        start, end = round(e.start - lo, 1), round(e.end - lo, 1)
+        caught, delay, checks = verify_outcome(s, entries, start)
+        after = [x for x in entries if x["truth"] == "after_attack" and x["label"] == "suspicious"]
+        events = [{"t": start, "kind": "attack_start"}, {"t": end, "kind": "attack_end"}]
+        if caught:
+            events.append({"t": round(start + delay, 1), "kind": "first_caught"})
+        if after:
+            events.append({"t": after[0]["t"], "kind": "first_after_attack_flag"})
+        outcome = {"caught": caught, "delay_s": delay, "checks": checks,
+                   "after_attack_flags": len(after)}
+        if not caught:
+            outcome["why"] = miss_why(seed_of(e.run), e.attack_id, e.type)
+        replay.update(
+            title=replay_title(e.type, p, e.size_m, not caught),
+            attack={"attack_id": e.attack_id, "type": e.type, "variant": e.variant, "params": p,
+                    "start": start, "end": end, "victim": s["victim"]},
+            events=sorted(events, key=lambda x: x["t"]), outcome=outcome)
+    replay["reports"] = entries
+    replay["episodes"] = episodes
+    return replay
+
+
+def build_replays():
+    picks = pick_events()
+    specs = [{"id": "clean", "type": "clean", "posthoc": False, "victim": None, "event": None,
+              "run": run_dirs((CLEAN["seed"],))[0].name}]
+    for rid, (e, posthoc) in picks.items():
+        specs.append({"id": rid, "type": e.type, "posthoc": posthoc, "victim": e.drone, "event": e,
+                      "run": e.run, "window": (e.start - MARGIN_S, e.end + MARGIN_S)})
+    replays = {}
+    for run in sorted({s["run"] for s in specs}):
+        mine = [s for s in specs if s["run"] == run]
+        print(f"{run}: {', '.join(s['id'] for s in mine)}")
+        for r in process_run(ATTACK_DIR / run, mine):
+            replays[r["id"]] = r
+    return [replays[i] for i in REPLAY_ORDER]
+
+
+def index_entry(r):
+    o = r["outcome"]
+    return {"id": r["id"], "title": r["title"], "type": r["type"], "posthoc": r["posthoc"],
+            "outcome": "clean" if r["attack"] is None else ("caught" if o["caught"] else "missed"),
+            "delay_s": o.get("delay_s"), "summary": r["summary"], "file": f"replays/{r['id']}.json",
+            "duration_s": r["duration_s"], "drones": len(r["aircraft"]),
+            "attack_id": r["attack"]["attack_id"] if r["attack"] else None, "run": r["source"]["run"]}
+
+
+def build_map():
+    return {"schema": SCHEMA,
+            "bbox": {"lat": [24.7, 25.5], "lon": [54.8, 55.8]},
+            "receivers": [{"id": k, "lat": v[0], "lon": v[1], "range_m": RANGE_M} for k, v in RECEIVERS.items()],
+            "no_fly_zones": [{"name": k, "lat": v[0], "lon": v[1], "radius_m": NO_FLY_RADIUS_M}
+                             for k, v in AIRPORTS.items()],
+            "labels": {k.value: v for k, v in DISPLAY.items()},
+            "checks": CHECKS}
+
+
+def write_json(obj, path, limit=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+    size = len(text.encode("utf-8"))
+    if limit and size > limit:
+        raise SystemExit(f"{path.name} is {size:,} bytes, over the {limit:,} limit")
     path.write_text(text, encoding="utf-8")
-    print(f"wrote {path.relative_to(ROOT)} ({len(text) / 1024:.0f} KB)")
+    print(f"wrote {path.relative_to(ROOT)} ({size / 1024:.0f} KB)")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["results"])
+    ap.add_argument("what", choices=["results", "replays"])
     args = ap.parse_args()
+    if args.what == "replays":
+        replays = build_replays()
+        for r in replays:
+            write_json(r, OUT_DIR / "replays" / f"{r['id']}.json", MAX_FILE_BYTES)
+        index = [index_entry(r) for r in replays]
+        write_json(index, OUT_DIR / "replays" / "index.json", MAX_FILE_BYTES)
+        write_json(build_map(), OUT_DIR / "map.json", MAX_FILE_BYTES)
+        for i in index:
+            print(f"  {i['id']:<22} {i['outcome']:<7} {i['run'][-5:]} {i['attack_id'] or '':<5} {i['title']}")
     if args.what == "results":
         res = build_results()
         write_json(res, OUT_DIR / "results.json")

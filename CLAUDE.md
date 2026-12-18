@@ -78,8 +78,11 @@ Decisions:
 
 Build order (one commit per step):
 1. [done] serialize.py + results.json export (scripts/export_dashboard.py results) + tests
-2. [ ] replay export (scripts/export_dashboard.py replays): selection rule, window,
-       episodes, truth tags, map.json, size test; commit the JSON
+2. [done] replay export (scripts/export_dashboard.py replays): selection rule, window,
+       episodes, truth tags, map.json, size test. Picked: jump s1101 A001, drift s1101
+       A010, position_only s1102 A022, clone s1101 A029, replay s1103 A036, gps_spoof
+       s1103 A043, replay_sametime s1201 A050, misses s1103 A024 + s1101 A044.
+       Files 260-590 KB raw, 18-36 KB gzipped.
 3. [ ] dashboard scaffold (Vite/TS/Tailwind, layout, staticSource); deploy to Vercel early
 4. [ ] map: zones, receivers, routes, coloured dots, trails, hover; Live map loops the clean replay
 5. [ ] playback + Attack lab: picker, play/pause, 1x/4x/16x, scrubber with start/end/caught markers
