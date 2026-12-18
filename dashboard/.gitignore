@@ -1,0 +1,4 @@
+node_modules/
+dist/
+# Local env overrides (VITE_DATA_SOURCE / VITE_API_URL)
+.env.local

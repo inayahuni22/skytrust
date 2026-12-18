@@ -1190,7 +1190,7 @@ gps_spoof 15 -> 11.
   (clones 1 s later), so it can't be 0. Measured 1.0 s and 2.0 s: the first
   attacked message in both cases. Old-stamped replay ">= 2nd copy, <= 3 s":
   median 4.3 s.
-- **gps_spoof "every drag < 200 m missed":** 1 of 14 was caught (A046 in s1103,
+- **gps_spoof "every drag < 200 m missed":** 1 of 14 was caught (A046 in s1101,
   drag 194 m, by network at 143 s). The boundary was about 10 m off.
 - **Duplicate-ID caught 1 jump (s1103 A003, 157 m), predicted 0.** Its reason was
   "two tracks 0.03-0.07 km apart". Likely cause: a stale track's reachable

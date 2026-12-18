@@ -83,7 +83,9 @@ Build order (one commit per step):
        A010, position_only s1102 A022, clone s1101 A029, replay s1103 A036, gps_spoof
        s1103 A043, replay_sametime s1201 A050, misses s1103 A024 + s1101 A044.
        Files 260-590 KB raw, 18-36 KB gzipped.
-3. [ ] dashboard scaffold (Vite/TS/Tailwind, layout, staticSource); deploy to Vercel early
+3. [done] dashboard scaffold (Vite/TS/Tailwind, layout, staticSource); deploy to Vercel early.
+       Hash routes #/live #/lab #/alerts #/results #/about; pages show real data with
+       "Step N" placeholders. Vercel: root dashboard/, Vite preset, npm run build, dist.
 4. [ ] map: zones, receivers, routes, coloured dots, trails, hover; Live map loops the clean replay
 5. [ ] playback + Attack lab: picker, play/pause, 1x/4x/16x, scrubber with start/end/caught markers
 6. [ ] Alerts: episode list with severity; detail = 8-check verdict table + episode timeline
@@ -96,6 +98,9 @@ Build order (one commit per step):
 Windows, PowerShell, VS Code, Python venv in .venv.
 Project lives at C:\Users\inaya\Projects\skytrust.
 Smart App Control blocks pip.exe: always use `python -m pip`, never `pip`.
+It also blocks unsigned native Node binaries: the dashboard uses Vite 7 (not 8: Rolldown
+is blocked and its WASI fallback can't resolve C:\ paths) with rollup overridden to
+@rollup/wasm-node in dashboard/package.json. Don't upgrade to Vite 8 or drop the override.
 
 ## Working rules
 - I need to understand and explain the check engine in interviews: before writing each
