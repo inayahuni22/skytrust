@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* Dark control-room palette. Status colours are fixed meanings:
-   trusted = green, trusted_consistent = teal, unknown = slate, suspicious = red. */
+   trusted = green, trusted_consistent = teal, unknown = amber, suspicious = red. */
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -18,7 +18,7 @@
 
   --color-trusted: #34d399;
   --color-consistent: #2dd4bf;
-  --color-unknown: #94a3b8;
+  --color-unknown: #f59e0b;
   --color-suspicious: #f43f5e;
   --color-warn: #fbbf24;
 }
@@ -51,12 +51,17 @@ body {
   border-bottom-color: var(--color-ink-700);
 }
 .st-map .leaflet-bar a:hover { background: var(--color-ink-850); }
-.st-map .leaflet-control-attribution {
-  background: rgb(6 10 18 / 0.75);
-  color: var(--color-ink-500);
+/* Tile attribution (required by Esri's terms): keep it readable on the dark map.
+   ".st-map.leaflet-container" outranks leaflet.css, which loads after this file. */
+.st-map.leaflet-container .leaflet-control-attribution {
+  background: rgb(6 10 18 / 0.85);
+  color: var(--color-ink-300);
   font-size: 10px;
+  line-height: 1.5;
+  padding: 1px 6px;
+  border-top-left-radius: 4px;
 }
-.st-map .leaflet-control-attribution a { color: var(--color-ink-300); }
+.st-map.leaflet-container .leaflet-control-attribution a { color: var(--color-ink-100); }
 /* divIcon wrappers: no default white box */
 .st-map-glyph { background: none; border: none; white-space: nowrap; }
 
@@ -74,5 +79,5 @@ body {
 .st-tooltip.leaflet-tooltip-bottom::before { border-bottom-color: var(--color-ink-700); }
 .st-tooltip.leaflet-tooltip-left::before { border-left-color: var(--color-ink-700); }
 .st-tooltip.leaflet-tooltip-right::before { border-right-color: var(--color-ink-700); }
-/* Esri fallback basemap is lighter than CARTO dark_all: darken it to match. */
+/* Esri Dark Gray is a little light for the console: darken it. */
 .st-tiles-dim { filter: brightness(0.62) contrast(1.08); }

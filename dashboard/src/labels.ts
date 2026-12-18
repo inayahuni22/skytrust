@@ -14,7 +14,7 @@ export const LABEL_STYLE: Record<Label, { dot: string; text: string; ring: strin
 export const LABEL_HEX: Record<Label, string> = {
   trusted: "#34d399",
   trusted_consistent: "#2dd4bf",
-  unknown: "#94a3b8",
+  unknown: "#f59e0b",
   suspicious: "#f43f5e",
 };
 

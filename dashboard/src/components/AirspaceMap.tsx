@@ -1,4 +1,4 @@
-// The airspace map: CARTO dark tiles, no-fly zones, receivers, filed routes
+// The airspace map: Esri dark gray tiles, no-fly zones, receivers, filed routes
 // (dashed), and one dot per aircraft coloured by the label Python gave its
 // latest report, with a 60 s trail. Hovering a dot shows ID, label, position.
 // This component only draws; the page decides which time `t` to show.
@@ -14,6 +14,7 @@ import type { AircraftState } from "../playback";
 
 const ZONE_RED = "#f43f5e";
 const NEUTRAL = "#93a4bd";
+const ACCENT = "#22d3ee"; // keep in step with --color-accent in index.css
 
 // Small plane glyph at the centre of each no-fly zone (airports), with its name.
 const zoneIcon = (name: string) =>
@@ -55,29 +56,21 @@ function trailRuns(trail: Report[]): { label: Label; points: [number, number][] 
   return runs;
 }
 
-// Basemap. CARTO's raster tiles need a free key since 25 Sep 2026 (without one
-// every tile reads "API KEY REQUIRED"). With VITE_CARTO_KEY set we use CARTO
-// dark_all; without it we fall back to Esri's keyless World Dark Gray canvas
-// so the demo still works.
-const CARTO_KEY = import.meta.env.VITE_CARTO_KEY?.trim();
+// Basemap: Esri's keyless World Dark Gray canvas (base + faint labels).
+// We don't use CARTO: its raster tiles need an API key since 25 Sep 2026.
+// Esri's terms require the attribution below to stay visible on the map
+// (styled in index.css: .leaflet-control-attribution).
 const ESRI_CANVAS = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas";
+const ESRI_ATTRIBUTION =
+  'Powered by <a href="https://www.esri.com" target="_blank" rel="noreferrer">Esri</a> | ' +
+  "Esri, HERE, Garmin, &copy; OpenStreetMap contributors, and the GIS user community";
 
 function BaseTiles() {
-  if (CARTO_KEY) {
-    return (
-      <TileLayer
-        url={`https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(CARTO_KEY)}`}
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        subdomains="abcd"
-        maxZoom={19}
-      />
-    );
-  }
   return (
     <>
       <TileLayer
         url={`${ESRI_CANVAS}/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`}
-        attribution="Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors"
+        attribution={ESRI_ATTRIBUTION}
         maxZoom={16}
         className="st-tiles-dim"
       />
@@ -88,11 +81,13 @@ function BaseTiles() {
 
 const fmt = (x: number | null, d = 5) => (x === null ? "n/a" : x.toFixed(d));
 
-export function AirspaceMap({ layers, replay, aircraft, labels }: {
+export function AirspaceMap({ layers, replay, aircraft, labels, highlightId }: {
   layers: MapLayers;
   replay: Replay;
   aircraft: AircraftState[];
   labels?: Record<Label, string>;
+  /** Aircraft ID to ring in cyan (the Attack lab's victim). */
+  highlightId?: string;
 }) {
   // Frame the map on the replay's traffic and the receivers once, when it loads.
   const bounds = useMemo(() => {
@@ -160,7 +155,7 @@ export function AirspaceMap({ layers, replay, aircraft, labels }: {
         {aircraft.flatMap((a) =>
           trailRuns(a.trail).map((run, i) => (
             <Polyline
-              key={`${a.id}-${i}`}
+              key={`${a.key}-${i}`}
               positions={run.points}
               pathOptions={{ color: LABEL_HEX[run.label], weight: 2, opacity: 0.55, lineCap: "round" }}
               interactive={false}
@@ -170,21 +165,36 @@ export function AirspaceMap({ layers, replay, aircraft, labels }: {
       </Pane>
 
       <Pane name="aircraft" style={{ zIndex: 420 }}>
+        {/* Cyan ring around the highlighted aircraft (and its second transmitter, if any). */}
+        {aircraft
+          .filter((a) => a.id === highlightId)
+          .map((a) => (
+            <CircleMarker
+              key={`${a.key}-ring`}
+              center={[a.current.lat!, a.current.lon!]}
+              radius={11}
+              pathOptions={{ color: ACCENT, weight: 1.5, opacity: 0.9, fill: false }}
+              interactive={false}
+            />
+          ))}
         {aircraft.map((a) => {
           const r = a.current;
           const colour = LABEL_HEX[r.label];
+          // A second transmitter using the victim's ID: hollow dot with a dashed outline.
+          const style =
+            a.transmitter === "attacker"
+              ? { color: colour, weight: 2, dashArray: "2 2", fillColor: colour, fillOpacity: 0.3 }
+              : { color: "#060a12", weight: 2, fillColor: colour, fillOpacity: 1 };
           return (
-            <CircleMarker
-              key={a.id}
-              center={[r.lat!, r.lon!]}
-              radius={6}
-              pathOptions={{ color: "#060a12", weight: 2, fillColor: colour, fillOpacity: 1 }}
-            >
+            <CircleMarker key={a.key} center={[r.lat!, r.lon!]} radius={6} pathOptions={style}>
               <Tooltip direction="top" offset={[0, -8]} className="st-tooltip">
                 <div className="font-mono">
                   <div className="text-ink-100">
                     <b>{a.id}</b> <span className="text-ink-500">{a.callsign}</span>
                   </div>
+                  {a.transmitter === "attacker" && (
+                    <div className="text-ink-300">second transmitter using this ID (attacker)</div>
+                  )}
                   <div style={{ color: colour }}>{labels?.[r.label] ?? LABEL_TEXT[r.label]}</div>
                   <div className="text-ink-300">
                     {fmt(r.lat)}, {fmt(r.lon)}

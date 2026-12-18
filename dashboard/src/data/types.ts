@@ -115,12 +115,15 @@ export interface Replay {
   aircraft: Aircraft[];
   routes: Record<string, Route>;
   attack: ReplayAttack | null;
+  /** Timeline markers: attack_start, attack_end, first_caught, first_after_attack_flag. */
   events: { t: number; kind: string }[];
   outcome: {
     caught?: boolean;
     delay_s?: number | null;
     checks?: CheckName[];
-    after_attack_flags?: number;
+    after_attack_flags?: number; // Suspicious reports after the attack ended (the jump back)
+    why?: string; // missed events only: why no check could see it (from NOTES.md)
+    suspicious_reports?: number; // clean replay only
   } | null;
   reports: Report[];
   episodes: Episode[];

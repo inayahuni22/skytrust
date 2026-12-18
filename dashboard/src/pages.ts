@@ -1,5 +1,6 @@
 // The dashboard's pages. Switching is hash-based (#/lab, #/results ...) so a
 // refresh or a shared link keeps the page, and static hosting needs no rewrites.
+// A page can take one sub-part: #/lab/<scenario> opens that Attack lab replay.
 
 export type PageId = "live" | "lab" | "alerts" | "results" | "about";
 
@@ -11,7 +12,17 @@ export const PAGES: { id: PageId; title: string; hint: string }[] = [
   { id: "about", title: "About", hint: "What SkyTrust is" },
 ];
 
+/** "#/lab/jump" -> ["lab", "jump"] */
+function hashParts(hash: string): string[] {
+  return hash.replace(/^#\/?/, "").split("/");
+}
+
 export function pageFromHash(hash: string): PageId {
-  const id = hash.replace(/^#\/?/, "");
+  const id = hashParts(hash)[0];
   return PAGES.some((p) => p.id === id) ? (id as PageId) : "live";
+}
+
+/** The part after the page, e.g. the scenario in "#/lab/jump"; "" if none. */
+export function subFromHash(hash: string): string {
+  return decodeURIComponent(hashParts(hash)[1] ?? "");
 }

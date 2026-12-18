@@ -6,11 +6,11 @@
 import { useMemo } from "react";
 
 import { dataSource } from "../data";
-import type { Label, MapLayers, Replay } from "../data/types";
+import type { MapLayers, Replay } from "../data/types";
 import { useAsync } from "../useAsync";
-import { Loaded } from "../components/ui";
+import { InlineLegend, LabelBadge, Loaded } from "../components/ui";
 import { AirspaceMap } from "../components/AirspaceMap";
-import { LABEL_HEX, LABEL_TEXT } from "../labels";
+import { mmss, utc } from "../format";
 import { buildTracks, snapshotAt, useLoopClock } from "../playback";
 
 const TRAIL_S = 60;
@@ -18,44 +18,6 @@ const TRAIL_S = 60;
 async function loadLive(): Promise<{ map: MapLayers; clean: Replay }> {
   const [map, clean] = await Promise.all([dataSource.getMap(), dataSource.getReplay("clean")]);
   return { map, clean };
-}
-
-/** "HH:MM:SS" in UTC for a unix time in seconds. */
-function utc(unixS: number): string {
-  return new Date(unixS * 1000).toISOString().slice(11, 19);
-}
-
-/** "MM:SS" for a duration in seconds. */
-function mmss(s: number): string {
-  const m = Math.floor(s / 60);
-  return `${String(m).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-}
-
-function InlineLegend() {
-  const order: Label[] = ["trusted", "trusted_consistent", "unknown", "suspicious"];
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-      {order.map((l) => (
-        <span key={l} className="flex items-center gap-1.5" style={{ color: LABEL_HEX[l] }}>
-          <span className="h-1.5 w-1.5 rounded-full" style={{ background: LABEL_HEX[l] }} />
-          {LABEL_TEXT[l]}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function LabelBadge({ label }: { label: Label }) {
-  const c = LABEL_HEX[label];
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] font-medium"
-      style={{ color: c, borderColor: `${c}66`, background: `${c}14` }}
-    >
-      <span className="h-1.5 w-1.5 rounded-full" style={{ background: c }} />
-      {LABEL_TEXT[label]}
-    </span>
-  );
 }
 
 function LiveView({ map, clean }: { map: MapLayers; clean: Replay }) {

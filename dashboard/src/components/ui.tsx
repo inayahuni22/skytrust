@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import type { AsyncState } from "../useAsync";
 import type { Label } from "../data/types";
-import { LABEL_STYLE, LABEL_TEXT } from "../labels";
+import { LABEL_HEX, LABEL_STYLE, LABEL_TEXT } from "../labels";
 
 export function PageHeader({ title, sub }: { title: string; sub: string }) {
   return (
@@ -66,6 +66,35 @@ export function Legend({ labels }: { labels?: Record<Label, string> }) {
         <LabelChip key={l} label={l} text={labels?.[l]} />
       ))}
     </div>
+  );
+}
+
+/** One-line legend (coloured dot + text per label), for map headers. */
+export function InlineLegend() {
+  const order: Label[] = ["trusted", "trusted_consistent", "unknown", "suspicious"];
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+      {order.map((l) => (
+        <span key={l} className="flex items-center gap-1.5" style={{ color: LABEL_HEX[l] }}>
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: LABEL_HEX[l] }} />
+          {LABEL_TEXT[l]}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Small boxed label badge, as in the prototype's alert list. */
+export function LabelBadge({ label }: { label: Label }) {
+  const c = LABEL_HEX[label];
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] font-medium"
+      style={{ color: c, borderColor: `${c}66`, background: `${c}14` }}
+    >
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: c }} />
+      {LABEL_TEXT[label]}
+    </span>
   );
 }
 

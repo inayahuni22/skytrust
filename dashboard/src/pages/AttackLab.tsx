@@ -1,52 +1,441 @@
-// Attack lab. Step 5 adds the picker with playback (play/pause, 1x/4x/16x,
-// scrubber with attack start/end/caught markers). For now: the replay list.
+// Attack lab: pick a recorded scenario (from replays/index.json) and play it
+// on the map. Play/pause, 1x/4x/16x, and a scrubber with markers for attack
+// start, attack end and the first catch. Missed scenarios say "not caught"
+// with the reason recorded in the evaluation.
+//
+// The page only chooses which moment to show. Every label, reason, marker time
+// and outcome is copied from the JSON the Python export wrote; nothing here
+// decides whether an attack was caught.
+
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { dataSource } from "../data";
-import type { Outcome } from "../data/types";
+import type { MapLayers, Outcome, Replay, ReplayIndexEntry } from "../data/types";
 import { useAsync } from "../useAsync";
-import { ComingNext, Loaded, PageHeader, Panel } from "../components/ui";
+import { InlineLegend, LabelBadge, Loaded } from "../components/ui";
+import { AirspaceMap } from "../components/AirspaceMap";
+import { Scrubber, type Lane, type Marker } from "../components/Scrubber";
+import { mmss, utc } from "../format";
+import { subFromHash } from "../pages";
+import { SPEEDS, buildTracks, labelRuns, reportAt, snapshotAt, usePlayer, type Track } from "../playback";
+
+const TRAIL_S = 60;
+
+// Marker colours (hex, because they are also used as inline styles).
+const RED = "#f43f5e"; // attack window: same red as Suspicious
+const CYAN = "#22d3ee"; // caught: the accent colour
+const AMBER = "#fbbf24"; // not caught: the warn colour
 
 const OUTCOME_STYLE: Record<Outcome, string> = {
   clean: "border-trusted/40 text-trusted",
   caught: "border-accent/40 text-accent",
   missed: "border-warn/40 text-warn",
 };
+const OUTCOME_TEXT: Record<Outcome, string> = { clean: "clean", caught: "caught", missed: "not caught" };
 
-export function AttackLab() {
-  const state = useAsync(() => dataSource.listReplays());
+function OutcomeTag({ outcome }: { outcome: Outcome }) {
   return (
-    <>
-      <PageHeader
-        title="Attack lab"
-        sub="Recorded runs with one injected attack each. Thresholds were frozen before any attack ran."
-      />
-      <div className="mb-4">
-        <ComingNext step={5}>Pick a replay and play it on the map, with markers for attack start, end and first catch.</ComingNext>
+    <span className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${OUTCOME_STYLE[outcome]}`}>
+      {OUTCOME_TEXT[outcome]}
+    </span>
+  );
+}
+
+async function loadLab(): Promise<{ map: MapLayers; index: ReplayIndexEntry[] }> {
+  const [map, index] = await Promise.all([dataSource.getMap(), dataSource.listReplays()]);
+  return { map, index };
+}
+
+/**
+ * The selected scenario lives in the URL (#/lab/<id>) so a link opens it.
+ * Default: the first scenario with an attack.
+ */
+function useScenario(index: ReplayIndexEntry[]): [string, (id: string) => void] {
+  const read = () => {
+    const wanted = subFromHash(window.location.hash);
+    if (index.some((r) => r.id === wanted)) return wanted;
+    return (index.find((r) => r.outcome !== "clean") ?? index[0]).id;
+  };
+  const [id, setId] = useState(read);
+  useEffect(() => {
+    const onHash = () => setId(read());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [index]); // read() only depends on index
+  const select = (next: string) => {
+    window.location.hash = `#/lab/${encodeURIComponent(next)}`;
+  };
+  return [id, select];
+}
+
+// ---------- scenario picker ----------
+
+function Picker({ index, selected, onSelect }: {
+  index: ReplayIndexEntry[];
+  selected: string;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <section>
+      <div className="mb-2.5 flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-ink-100">Scenarios</h2>
+        <span className="font-mono text-[11px] text-ink-500">{index.length} replays</span>
       </div>
-      <Loaded state={state}>
-        {(replays) => (
-          <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-            {replays.map((r) => (
-              <Panel key={r.id}>
-                <div className="flex items-start justify-between gap-3">
-                  <h3 className="text-sm font-medium text-ink-100">{r.title}</h3>
-                  <span className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${OUTCOME_STYLE[r.outcome]}`}>
-                    {r.outcome}
-                  </span>
+      <ul className="space-y-1.5">
+        {index.map((r) => {
+          const active = r.id === selected;
+          return (
+            <li key={r.id}>
+              <button
+                type="button"
+                onClick={() => onSelect(r.id)}
+                aria-pressed={active}
+                className={`w-full rounded-md border px-3 py-2 text-left transition-colors ${
+                  active ? "border-accent/60 bg-accent/10" : "border-ink-700 bg-ink-900/90 hover:bg-ink-850"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className={`text-xs font-medium ${active ? "text-ink-100" : "text-ink-300"}`}>{r.title}</span>
+                  <OutcomeTag outcome={r.outcome} />
                 </div>
-                <p className="mt-2 text-xs leading-relaxed text-ink-300">{r.summary}</p>
-                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-ink-500">
+                <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-[10px] text-ink-500">
                   <span>{r.attack_id ?? "no attack"}</span>
-                  <span>{r.duration_s} s</span>
-                  <span>{r.drones} drones</span>
-                  {r.delay_s !== null && <span className="text-ink-300">caught after {r.delay_s} s</span>}
+                  {r.delay_s !== null && <span>caught after {r.delay_s} s</span>}
                   {r.posthoc && <span className="text-warn">post-hoc rule</span>}
                 </div>
-              </Panel>
-            ))}
-          </div>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+// ---------- outcome callout ----------
+
+function OutcomeCallout({ replay, entry, onSeek }: {
+  replay: Replay;
+  entry: ReplayIndexEntry;
+  onSeek: (t: number) => void;
+}) {
+  const o = replay.outcome ?? {};
+  const afterFlag = replay.events.find((e) => e.kind === "first_after_attack_flag");
+
+  if (entry.outcome === "clean") {
+    return (
+      <Callout tone="border-trusted/40 bg-trusted/5" title={<span className="text-trusted">No attack</span>}>
+        {o.suspicious_reports === 0
+          ? "No report in this replay was labelled Suspicious."
+          : `${o.suspicious_reports} reports were labelled Suspicious.`}
+      </Callout>
+    );
+  }
+
+  if (entry.outcome === "missed") {
+    return (
+      <Callout
+        tone="border-warn/50 bg-warn/10"
+        title={<span className="text-warn">Not caught</span>}
+      >
+        <p>No injected message was labelled Suspicious while the attack ran (strict count).</p>
+        {o.why && (
+          <p className="mt-1">
+            <span className="text-ink-500">Why: </span>
+            <span className="text-ink-100">{o.why}</span>
+          </p>
         )}
-      </Loaded>
+        {afterFlag && (o.after_attack_flags ?? 0) > 0 && (
+          <p className="mt-1 text-ink-500">
+            The {o.after_attack_flags} Suspicious reports from{" "}
+            <SeekLink t={afterFlag.t} onSeek={onSeek} /> are the drone jumping back to its true position after the
+            attack ended. They don't count as a catch.
+          </p>
+        )}
+      </Callout>
+    );
+  }
+
+  return (
+    <Callout
+      tone="border-accent/40 bg-accent/5"
+      title={<span className="text-accent">Caught after {o.delay_s} s</span>}
+    >
+      {o.checks && o.checks.length > 0 && (
+        <p>
+          <span className="text-ink-500">Checks that flagged the attack: </span>
+          <span className="font-mono text-ink-100">{o.checks.join(", ")}</span>
+        </p>
+      )}
+      {entry.posthoc && (
+        <p className="mt-1 text-warn">
+          Caught by the same-timestamp rule, added after the frozen evaluation (post-hoc). Reported separately from
+          the headline results.
+        </p>
+      )}
+    </Callout>
+  );
+}
+
+function Callout({ tone, title, children }: { tone: string; title: ReactNode; children: ReactNode }) {
+  return (
+    <div className={`rounded-md border px-4 py-3 text-xs leading-relaxed text-ink-300 ${tone}`}>
+      <div className="mb-1 font-mono text-sm font-semibold uppercase tracking-wider">{title}</div>
+      {children}
+    </div>
+  );
+}
+
+function SeekLink({ t, onSeek }: { t: number; onSeek: (t: number) => void }) {
+  return (
+    <button type="button" onClick={() => onSeek(t)} className="font-mono text-accent hover:underline">
+      {mmss(t)}
+    </button>
+  );
+}
+
+// ---------- the victim right now ----------
+
+function VictimNow({ replay, victimTracks, t }: { replay: Replay; victimTracks: Track[]; t: number }) {
+  const a = replay.attack!;
+  const phase = t < a.start ? `attack starts at ${mmss(a.start)}` : t <= a.end ? "attack running" : "attack over";
+  return (
+    <section>
+      <div className="mb-2.5 flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-ink-100">Attacked drone at {mmss(t)}</h2>
+        <span className="font-mono text-[11px] text-ink-500">{phase}</span>
+      </div>
+      <ul className="divide-y divide-ink-700 border-y border-ink-700">
+        {victimTracks.map((track) => {
+          const r = reportAt(track, t);
+          return (
+            <li key={track.key} className="py-3">
+              <div className="flex items-center justify-between gap-2">
+                {r ? <LabelBadge label={r.label} /> : <span className="text-xs text-ink-500">no report yet</span>}
+                <span className="font-mono text-[11px] text-ink-500">
+                  {track.transmitter === "attacker" ? "second transmitter" : track.callsign}
+                </span>
+              </div>
+              <div className="mt-1.5 font-mono text-xs font-semibold text-ink-100">
+                {track.id}
+                {r?.truth && <span className="ml-2 font-normal text-ink-500">truth: {r.truth.replace("_", " ")}</span>}
+              </div>
+              {r?.combined && <p className="mt-1 text-xs leading-relaxed text-ink-300">{r.combined}</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+// ---------- player ----------
+
+function PlayIcon({ playing }: { playing: boolean }) {
+  return playing ? (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+      <rect x="2" y="1.5" width="3" height="9" fill="currentColor" />
+      <rect x="7" y="1.5" width="3" height="9" fill="currentColor" />
+    </svg>
+  ) : (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+      <path d="M2.5 1v10l8.5-5z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ReplayView({ map, replay, entry, side }: {
+  map: MapLayers;
+  replay: Replay;
+  entry: ReplayIndexEntry;
+  side: ReactNode;
+}) {
+  const tracks = useMemo(() => buildTracks(replay), [replay]);
+  const player = usePlayer(replay.duration_s);
+  const aircraft = snapshotAt(tracks, player.t, TRAIL_S);
+
+  const attack = replay.attack;
+  const victimTracks = useMemo(
+    () => (attack ? tracks.filter((tr) => tr.id === attack.victim) : []),
+    [tracks, attack],
+  );
+
+  // Scrubber markers, straight from the replay's event list.
+  const markers = useMemo(() => {
+    const out: Marker[] = [];
+    for (const e of replay.events) {
+      if (e.kind === "attack_start") out.push({ t: e.t, text: `attack start ${mmss(e.t)}`, colour: RED, row: "above" });
+      if (e.kind === "attack_end") out.push({ t: e.t, text: `attack end ${mmss(e.t)}`, colour: RED, row: "above" });
+      if (e.kind === "first_caught") out.push({ t: e.t, text: `first caught ${mmss(e.t)}`, colour: CYAN, row: "below" });
+    }
+    if (entry.outcome === "missed" && attack) {
+      out.push({ t: attack.end, text: "not caught", colour: AMBER, row: "below", pill: true });
+    }
+    return out;
+  }, [replay, entry, attack]);
+
+  const lanes: Lane[] = useMemo(
+    () =>
+      victimTracks.map((tr) => ({
+        key: tr.key,
+        name: tr.transmitter === "attacker" ? `${tr.id} second transmitter` : `${tr.id} ${tr.callsign}`,
+        runs: labelRuns(tr.reports),
+      })),
+    [victimTracks],
+  );
+
+  return (
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <section className="min-w-0 space-y-3">
+        {/* Scenario header */}
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold text-ink-100">{entry.title}</h2>
+            <OutcomeTag outcome={entry.outcome} />
+            {entry.posthoc && (
+              <span className="rounded border border-warn/40 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-warn">
+                post-hoc
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-sm text-ink-300">{replay.summary}</p>
+          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-ink-500">
+            {attack && (
+              <>
+                <span>{attack.attack_id}</span>
+                <span>victim {attack.victim}</span>
+                <span>{attack.variant}</span>
+              </>
+            )}
+            <span>seed {replay.source.seed}</span>
+            <span>{replay.source.rules}</span>
+          </div>
+        </div>
+
+        <OutcomeCallout replay={replay} entry={entry} onSeek={player.seek} />
+
+        {/* Map */}
+        <div>
+          <div className="mb-2 flex justify-end">
+            <InlineLegend />
+          </div>
+          <div className="h-[clamp(320px,52vh,560px)] overflow-hidden rounded-lg border border-ink-700">
+            <AirspaceMap key={replay.id} layers={map} replay={replay} aircraft={aircraft} labels={map.labels} highlightId={attack?.victim} />
+          </div>
+          <p className="mt-1.5 text-[11px] text-ink-500">
+            {attack && "Cyan ring: the attacked drone. "}
+            {victimTracks.length > 1 && "Hollow dashed dot: a second transmitter using the same ID. "}
+            Trails show the last {TRAIL_S} s.
+          </p>
+        </div>
+
+        {/* Player */}
+        <div className="rounded-lg border border-ink-700 bg-ink-900/90 p-3">
+          <div className="mb-1 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={player.toggle}
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-accent/50 bg-accent/10 text-accent hover:bg-accent/20"
+              aria-label={player.playing ? "Pause" : "Play"}
+            >
+              <PlayIcon playing={player.playing} />
+            </button>
+            <div className="flex overflow-hidden rounded-md border border-ink-700" role="group" aria-label="Playback speed">
+              {SPEEDS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => player.setSpeed(s)}
+                  aria-pressed={player.speed === s}
+                  className={`px-2.5 py-1 font-mono text-xs ${
+                    player.speed === s ? "bg-accent/15 text-accent" : "text-ink-300 hover:bg-ink-850"
+                  }`}
+                >
+                  {s}×
+                </button>
+              ))}
+            </div>
+            <div className="font-mono text-xs">
+              <span className="text-ink-100">{mmss(player.t)}</span>
+              <span className="text-ink-500"> / {mmss(replay.duration_s)}</span>
+              <span className="ml-3 text-ink-500">{utc(replay.t0 + player.t)} UTC</span>
+            </div>
+            <div className="ml-auto flex flex-wrap gap-1.5">
+              {markers
+                .filter((m) => !m.pill)
+                .map((m) => (
+                  <button
+                    key={m.text}
+                    type="button"
+                    onClick={() => player.seek(m.t)}
+                    className="rounded border border-ink-700 px-2 py-0.5 font-mono text-[10px] text-ink-300 hover:bg-ink-850"
+                    title={`Jump to ${m.text}`}
+                  >
+                    <span style={{ color: m.colour }}>●</span> {m.text.replace(/ \d\d:\d\d$/, "")}
+                  </button>
+                ))}
+            </div>
+          </div>
+          <Scrubber
+            durationS={replay.duration_s}
+            t={player.t}
+            onSeek={player.seek}
+            markers={markers}
+            attackWindow={attack ? [attack.start, attack.end] : undefined}
+            lanes={lanes}
+          />
+        </div>
+      </section>
+
+      <aside className="space-y-6">
+        {attack && <VictimNow replay={replay} victimTracks={victimTracks} t={player.t} />}
+        {side}
+      </aside>
+    </div>
+  );
+}
+
+function Lab({ map, index }: { map: MapLayers; index: ReplayIndexEntry[] }) {
+  const [selected, select] = useScenario(index);
+  const entry = index.find((r) => r.id === selected)!;
+  const replay = useAsync(() => dataSource.getReplay(selected), [selected]);
+  const picker = <Picker index={index} selected={selected} onSelect={select} />;
+
+  return (
+    <>
+      <div className="mb-5">
+        <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-ink-500">Airspace operations / Attack lab</div>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink-100">Attack lab</h1>
+        <p className="mt-0.5 text-sm text-ink-300">
+          Recorded runs with one injected attack each. Thresholds were frozen before any attack ran.
+        </p>
+      </div>
+      {replay.status === "ready" && replay.data.id === selected ? (
+        // key: a new scenario starts a fresh player at 0 s
+        <ReplayView key={selected} map={map} replay={replay.data} entry={entry} side={picker} />
+      ) : (
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+          <div>
+            <Loaded state={replay}>{() => null}</Loaded>
+          </div>
+          <aside>{picker}</aside>
+        </div>
+      )}
     </>
+  );
+}
+
+export function AttackLab() {
+  const state = useAsync(loadLab);
+  return (
+    <Loaded state={state}>
+      {({ map, index }) =>
+        index.length === 0 ? (
+          <p className="text-sm text-ink-300">No replays exported yet (run scripts/export_dashboard.py replays).</p>
+        ) : (
+          <Lab map={map} index={index} />
+        )
+      }
+    </Loaded>
   );
 }

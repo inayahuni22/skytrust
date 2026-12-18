@@ -51,7 +51,7 @@ deployed site is STATIC (precomputed JSON); FastAPI is for local use only.
 
 Decisions:
 - Hosting: Vercel. Frontend: React + Vite + TypeScript in dashboard/, react-leaflet
-  (CARTO dark tiles), Tailwind, Recharts. Dark control-room style from the hackathon
+  (Esri World Dark Gray tiles, keyless), Tailwind, Recharts. Dark control-room style from the hackathon
   prototype, SkyTrust branding only (no "dans"), top-bar tags "Simulated data" /
   "Advisory only" plus the active source.
 - The frontend never decides a label; every label/reason comes from Python.
@@ -87,9 +87,12 @@ Build order (one commit per step):
        Hash routes #/live #/lab #/alerts #/results #/about; pages show real data with
        "Step N" placeholders. Vercel: root dashboard/, Vite preset, npm run build, dist.
 4. [done] map: zones, receivers, routes, coloured dots, trails, hover; Live map loops the clean replay.
-       CARTO raster tiles need a free key since 25 Sep 2026: set VITE_CARTO_KEY (Vercel env,
-       domain-restricted); without it the map falls back to keyless Esri World Dark Gray.
-5. [ ] playback + Attack lab: picker, play/pause, 1x/4x/16x, scrubber with start/end/caught markers
+       Basemap: keyless Esri World Dark Gray (decided 2026-12-18). No CARTO, no map key:
+       CARTO raster tiles need a key since 25 Sep 2026. Esri's attribution must stay visible.
+5. [done] playback + Attack lab: picker, play/pause, 1x/4x/16x, scrubber with start/end/caught markers.
+       Scenario in the URL (#/lab/<id>). Missed replays show "Not caught" + outcome.why. Clone/replay
+       victims draw as two dots (real drone + second transmitter), split by the truth tag (display only).
+       Label colours: Trusted green, Trusted (consistent) teal, Unknown amber, Suspicious red.
 6. [ ] Alerts: episode list with severity; detail = 8-check verdict table + episode timeline
 7. [ ] Results page: Recharts charts + tables from results.json (misses, post-hoc separate)
 8. [ ] FastAPI: health, replays, results endpoints + tests
