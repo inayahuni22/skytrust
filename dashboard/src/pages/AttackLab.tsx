@@ -6,6 +6,10 @@
 // The page only chooses which moment to show. Every label, reason, marker time
 // and outcome is copied from the JSON the Python export wrote; nothing here
 // decides whether an attack was caught.
+//
+// "Ground truth" toggle: in clone and replay attacks two transmitters send under
+// one ID. With the toggle on, the evaluation's truth tags split them into two
+// dots (display only). Off shows what SkyTrust itself receives: one ID.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -17,19 +21,29 @@ import { AirspaceMap } from "../components/AirspaceMap";
 import { Scrubber, type Lane, type Marker } from "../components/Scrubber";
 import { mmss, utc } from "../format";
 import { subFromHash } from "../pages";
-import { SPEEDS, buildTracks, labelRuns, reportAt, snapshotAt, usePlayer, type Track } from "../playback";
+import {
+  SPEEDS,
+  buildTracks,
+  hasSecondTransmitter,
+  labelRuns,
+  reportAt,
+  snapshotAt,
+  usePlayer,
+  type Track,
+} from "../playback";
+import { MISSED_HEX } from "../truth";
 
 const TRAIL_S = 60;
 
 // Marker colours (hex, because they are also used as inline styles).
 const RED = "#f43f5e"; // attack window: same red as Suspicious
 const CYAN = "#22d3ee"; // caught: the accent colour
-const AMBER = "#fbbf24"; // not caught: the warn colour
+// Not caught: MISSED_HEX (slate), never amber, which only means Unknown.
 
 const OUTCOME_STYLE: Record<Outcome, string> = {
   clean: "border-trusted/40 text-trusted",
   caught: "border-accent/40 text-accent",
-  missed: "border-warn/40 text-warn",
+  missed: "border-missed/60 text-missed",
 };
 const OUTCOME_TEXT: Record<Outcome, string> = { clean: "clean", caught: "caught", missed: "not caught" };
 
@@ -101,7 +115,7 @@ function Picker({ index, selected, onSelect }: {
                 <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-[10px] text-ink-500">
                   <span>{r.attack_id ?? "no attack"}</span>
                   {r.delay_s !== null && <span>caught after {r.delay_s} s</span>}
-                  {r.posthoc && <span className="text-warn">post-hoc rule</span>}
+                  {r.posthoc && <span className="text-ink-300">post-hoc rule</span>}
                 </div>
               </button>
             </li>
@@ -135,8 +149,8 @@ function OutcomeCallout({ replay, entry, onSeek }: {
   if (entry.outcome === "missed") {
     return (
       <Callout
-        tone="border-warn/50 bg-warn/10"
-        title={<span className="text-warn">Not caught</span>}
+        tone="border-missed/50 bg-missed/10"
+        title={<span className="text-missed">Not caught</span>}
       >
         <p>No injected message was labelled Suspicious while the attack ran (strict count).</p>
         {o.why && (
@@ -168,7 +182,7 @@ function OutcomeCallout({ replay, entry, onSeek }: {
         </p>
       )}
       {entry.posthoc && (
-        <p className="mt-1 text-warn">
+        <p className="mt-1 text-ink-100">
           Caught by the same-timestamp rule, added after the frozen evaluation (post-hoc). Reported separately from
           the headline results.
         </p>
@@ -196,7 +210,12 @@ function SeekLink({ t, onSeek }: { t: number; onSeek: (t: number) => void }) {
 
 // ---------- the victim right now ----------
 
-function VictimNow({ replay, victimTracks, t }: { replay: Replay; victimTracks: Track[]; t: number }) {
+function VictimNow({ replay, victimTracks, t, groundTruth }: {
+  replay: Replay;
+  victimTracks: Track[];
+  t: number;
+  groundTruth: boolean;
+}) {
   const a = replay.attack!;
   const phase = t < a.start ? `attack starts at ${mmss(a.start)}` : t <= a.end ? "attack running" : "attack over";
   return (
@@ -213,12 +232,12 @@ function VictimNow({ replay, victimTracks, t }: { replay: Replay; victimTracks: 
               <div className="flex items-center justify-between gap-2">
                 {r ? <LabelBadge label={r.label} /> : <span className="text-xs text-ink-500">no report yet</span>}
                 <span className="font-mono text-[11px] text-ink-500">
-                  {track.transmitter === "attacker" ? "second transmitter" : track.callsign}
+                  {track.transmitter === "attacker" ? "attacker transmitter (ground truth)" : track.callsign}
                 </span>
               </div>
               <div className="mt-1.5 font-mono text-xs font-semibold text-ink-100">
                 {track.id}
-                {r?.truth && <span className="ml-2 font-normal text-ink-500">truth: {r.truth.replace("_", " ")}</span>}
+                {groundTruth && r?.truth && <span className="ml-2 font-normal text-ink-500">truth: {r.truth.replace("_", " ")}</span>}
               </div>
               {r?.combined && <p className="mt-1 text-xs leading-relaxed text-ink-300">{r.combined}</p>}
             </li>
@@ -244,13 +263,38 @@ function PlayIcon({ playing }: { playing: boolean }) {
   );
 }
 
-function ReplayView({ map, replay, entry, side }: {
+/** On/off switch for the ground-truth split (on by default). */
+function TruthToggle({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={() => onChange(!on)}
+      className="flex items-center gap-2 rounded-md border border-ink-700 px-2 py-1 text-[11px] text-ink-300 hover:bg-ink-850"
+      title="Use the evaluation's ground truth to split the real drone from the attacker's transmitter"
+    >
+      <span className={`relative h-3.5 w-6 rounded-full transition-colors ${on ? "bg-accent/70" : "bg-ink-700"}`}>
+        <span
+          className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-ink-100 transition-all ${on ? "left-3" : "left-0.5"}`}
+        />
+      </span>
+      Ground truth
+      <span className="font-mono text-[10px] uppercase text-ink-500">{on ? "on" : "off"}</span>
+    </button>
+  );
+}
+
+function ReplayView({ map, replay, entry, side, groundTruth, setGroundTruth }: {
   map: MapLayers;
   replay: Replay;
   entry: ReplayIndexEntry;
   side: ReactNode;
+  groundTruth: boolean;
+  setGroundTruth: (on: boolean) => void;
 }) {
-  const tracks = useMemo(() => buildTracks(replay), [replay]);
+  const twoTransmitters = useMemo(() => hasSecondTransmitter(replay), [replay]);
+  const tracks = useMemo(() => buildTracks(replay, groundTruth), [replay, groundTruth]);
   const player = usePlayer(replay.duration_s);
   const aircraft = snapshotAt(tracks, player.t, TRAIL_S);
 
@@ -269,7 +313,7 @@ function ReplayView({ map, replay, entry, side }: {
       if (e.kind === "first_caught") out.push({ t: e.t, text: `first caught ${mmss(e.t)}`, colour: CYAN, row: "below" });
     }
     if (entry.outcome === "missed" && attack) {
-      out.push({ t: attack.end, text: "not caught", colour: AMBER, row: "below", pill: true });
+      out.push({ t: attack.end, text: "not caught", colour: MISSED_HEX, row: "below", pill: true });
     }
     return out;
   }, [replay, entry, attack]);
@@ -278,7 +322,7 @@ function ReplayView({ map, replay, entry, side }: {
     () =>
       victimTracks.map((tr) => ({
         key: tr.key,
-        name: tr.transmitter === "attacker" ? `${tr.id} second transmitter` : `${tr.id} ${tr.callsign}`,
+        name: tr.transmitter === "attacker" ? `${tr.id} attacker` : `${tr.id} ${tr.callsign}`,
         runs: labelRuns(tr.reports),
       })),
     [victimTracks],
@@ -293,7 +337,7 @@ function ReplayView({ map, replay, entry, side }: {
             <h2 className="text-base font-semibold text-ink-100">{entry.title}</h2>
             <OutcomeTag outcome={entry.outcome} />
             {entry.posthoc && (
-              <span className="rounded border border-warn/40 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-warn">
+              <span className="rounded border border-dashed border-ink-300/60 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-300">
                 post-hoc
               </span>
             )}
@@ -316,7 +360,8 @@ function ReplayView({ map, replay, entry, side }: {
 
         {/* Map */}
         <div>
-          <div className="mb-2 flex justify-end">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            {twoTransmitters ? <TruthToggle on={groundTruth} onChange={setGroundTruth} /> : <span />}
             <InlineLegend />
           </div>
           <div className="h-[clamp(320px,52vh,560px)] overflow-hidden rounded-lg border border-ink-700">
@@ -324,9 +369,29 @@ function ReplayView({ map, replay, entry, side }: {
           </div>
           <p className="mt-1.5 text-[11px] text-ink-500">
             {attack && "Cyan ring: the attacked drone. "}
-            {victimTracks.length > 1 && "Hollow dashed dot: a second transmitter using the same ID. "}
             Trails show the last {TRAIL_S} s.
           </p>
+          {twoTransmitters && attack && (
+            <p className="mt-1 flex items-start gap-2 text-[11px] text-ink-300">
+              <span
+                aria-hidden
+                className={`mt-0.5 inline-block h-2.5 w-2.5 shrink-0 rounded-full border-2 ${
+                  groundTruth ? "border-dashed border-ink-300 bg-ink-300/30" : "border-ink-950 bg-ink-300"
+                }`}
+              />
+              {groundTruth ? (
+                <span>
+                  Hollow dashed dot: the attacker's transmitter, separated from the real drone using the evaluation's
+                  ground truth. SkyTrust itself only sees one ID ({attack.victim}) reporting from two places.
+                </span>
+              ) : (
+                <span>
+                  Ground truth off: every report under {attack.victim} is one dot, as SkyTrust receives them. The dot
+                  jumps between the real drone and the attacker.
+                </span>
+              )}
+            </p>
+          )}
         </div>
 
         {/* Player */}
@@ -388,7 +453,7 @@ function ReplayView({ map, replay, entry, side }: {
       </section>
 
       <aside className="space-y-6">
-        {attack && <VictimNow replay={replay} victimTracks={victimTracks} t={player.t} />}
+        {attack && <VictimNow replay={replay} victimTracks={victimTracks} t={player.t} groundTruth={groundTruth} />}
         {side}
       </aside>
     </div>
@@ -400,6 +465,8 @@ function Lab({ map, index }: { map: MapLayers; index: ReplayIndexEntry[] }) {
   const entry = index.find((r) => r.id === selected)!;
   const replay = useAsync(() => dataSource.getReplay(selected), [selected]);
   const picker = <Picker index={index} selected={selected} onSelect={select} />;
+  // Kept here (not in ReplayView) so the choice survives switching scenarios.
+  const [groundTruth, setGroundTruth] = useState(true);
 
   return (
     <>
@@ -412,7 +479,15 @@ function Lab({ map, index }: { map: MapLayers; index: ReplayIndexEntry[] }) {
       </div>
       {replay.status === "ready" && replay.data.id === selected ? (
         // key: a new scenario starts a fresh player at 0 s
-        <ReplayView key={selected} map={map} replay={replay.data} entry={entry} side={picker} />
+        <ReplayView
+          key={selected}
+          map={map}
+          replay={replay.data}
+          entry={entry}
+          side={picker}
+          groundTruth={groundTruth}
+          setGroundTruth={setGroundTruth}
+        />
       ) : (
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
           <div>

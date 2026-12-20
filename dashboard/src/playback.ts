@@ -24,7 +24,7 @@ export interface Track {
 }
 
 /** True if the victim's ID has honest and injected reports during the attack (two transmitters). */
-function hasSecondTransmitter(replay: Replay): boolean {
+export function hasSecondTransmitter(replay: Replay): boolean {
   const a = replay.attack;
   if (!a) return false;
   let honest = false;
@@ -37,8 +37,12 @@ function hasSecondTransmitter(replay: Replay): boolean {
   return honest && injected;
 }
 
-export function buildTracks(replay: Replay): Track[] {
-  const split = hasSecondTransmitter(replay);
+/**
+ * `useTruth` false draws every report under one ID as one track, which is what
+ * SkyTrust itself receives (the Attack lab's "Ground truth" toggle).
+ */
+export function buildTracks(replay: Replay, useTruth = true): Track[] {
+  const split = useTruth && hasSecondTransmitter(replay);
   const victim = replay.attack?.victim;
   const byKey = new Map<string, Report[]>();
   for (const r of replay.reports) {

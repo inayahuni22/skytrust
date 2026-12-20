@@ -93,7 +93,11 @@ Build order (one commit per step):
        Scenario in the URL (#/lab/<id>). Missed replays show "Not caught" + outcome.why. Clone/replay
        victims draw as two dots (real drone + second transmitter), split by the truth tag (display only).
        Label colours: Trusted green, Trusted (consistent) teal, Unknown amber, Suspicious red.
-6. [ ] Alerts: episode list with severity; detail = 8-check verdict table + episode timeline
+6. [done] Alerts: episode list with severity (high filled red, medium red outline; filter); detail =
+       8-check verdict table for one report (onset by default, pick any on the timeline) + checks x time
+       timeline with a ground-truth band (violet injected, grey real aircraft, blue real track after attack).
+       URL #/alerts/<replay>:<n>. Also: Attack lab "Ground truth" toggle (on by default) for the two-dot
+       split; "not caught" is slate (#94a3b8), so amber only ever means Unknown.
 7. [ ] Results page: Recharts charts + tables from results.json (misses, post-hoc separate)
 8. [ ] FastAPI: health, replays, results endpoints + tests
 9. [ ] live sources (sim, adsb), /api/live, apiSource + env switch

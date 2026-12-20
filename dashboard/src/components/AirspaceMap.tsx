@@ -193,7 +193,7 @@ export function AirspaceMap({ layers, replay, aircraft, labels, highlightId }: {
                     <b>{a.id}</b> <span className="text-ink-500">{a.callsign}</span>
                   </div>
                   {a.transmitter === "attacker" && (
-                    <div className="text-ink-300">second transmitter using this ID (attacker)</div>
+                    <div className="text-ink-300">attacker's transmitter using this ID (ground truth)</div>
                   )}
                   <div style={{ color: colour }}>{labels?.[r.label] ?? LABEL_TEXT[r.label]}</div>
                   <div className="text-ink-300">
