@@ -98,7 +98,12 @@ Build order (one commit per step):
        timeline with a ground-truth band (violet injected, grey real aircraft, blue real track after attack).
        URL #/alerts/<replay>:<n>. Also: Attack lab "Ground truth" toggle (on by default) for the two-dot
        split; "not caught" is slate (#94a3b8), so amber only ever means Unknown.
-7. [ ] Results page: Recharts charts + tables from results.json (misses, post-hoc separate)
+7. [done] Results page (Recharts 3): caught/missed stacked bars (post-hoc type in its own hatched box,
+       rule off vs on), delay dot strips (symlog axis, median tick, predicted band), predicted vs actual,
+       type x check table, misses table, false alarms (post-hoc badged). Caught = cyan, missed fill
+       #64748b. Amber only means Unknown: "Simulated data" and warnings ("wrong") use neutral ink;
+       the warn token is gone. Alerts: clone/replay episodes note that SkyTrust labels the ID, not
+       the transmitter.
 8. [ ] FastAPI: health, replays, results endpoints + tests
 9. [ ] live sources (sim, adsb), /api/live, apiSource + env switch
 10. [ ] polish: loading/empty/error states, README run + deploy section

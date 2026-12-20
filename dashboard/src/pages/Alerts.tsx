@@ -16,7 +16,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import { dataSource } from "../data";
 import type { CheckName, Episode, Replay, ReplayIndexEntry, Report } from "../data/types";
 import { useAsync } from "../useAsync";
-import { LabelBadge, Loaded, PageHeader } from "../components/ui";
+import { LabelBadge, Loaded, PageHeader, PostHocBadge } from "../components/ui";
 import { LABEL_HEX, LABEL_TEXT } from "../labels";
 import { EPISODE_TRUTH_HEX, EPISODE_TRUTH_TEXT, TRUTH_HEX, TRUTH_TEXT } from "../truth";
 import { mmss, utc } from "../format";
@@ -416,6 +416,10 @@ function EpisodeDetail({ item }: { item: AlertItem }) {
   const [picked, setPicked] = useState(onset);
   const report = reports[picked];
 
+  // Clone and replay attacks put a second transmitter on the victim's ID.
+  const sharedId =
+    ["clone", "replay", "replay_sametime"].includes(replay.type) && replay.attack?.victim === e.id;
+
   return (
     <div className="space-y-4">
       {/* Header */}
@@ -425,11 +429,7 @@ function EpisodeDetail({ item }: { item: AlertItem }) {
           <h2 className="font-mono text-base font-semibold text-ink-100">{e.id}</h2>
           <span className="text-sm text-ink-300">{entry.title}</span>
           <TruthTag truth={e.truth} />
-          {entry.posthoc && (
-            <span className="rounded border border-dashed border-ink-300/60 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-300">
-              post-hoc
-            </span>
-          )}
+          {entry.posthoc && <PostHocBadge />}
         </div>
         <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-ink-500">
           <span>
@@ -449,6 +449,14 @@ function EpisodeDetail({ item }: { item: AlertItem }) {
           <p className="mt-1.5 text-xs text-ink-300">
             <span className="text-ink-500">Ground truth (SkyTrust doesn't see this): </span>
             {EPISODE_TRUTH_WHY[e.truth]}
+          </p>
+        )}
+        {sharedId && (
+          <p className="mt-2 rounded-md border border-ink-700 bg-ink-950/60 px-3 py-2 text-xs leading-relaxed text-ink-300">
+            <span className="font-semibold text-ink-100">SkyTrust labels the ID, not the transmitter.</span> In a{" "}
+            {replay.type === "clone" ? "clone" : "replay"} attack two transmitters share {e.id}, so the whole ID is
+            treated as compromised. Flags on the real drone's own reports during the attack are expected, not false
+            alarms.
           </p>
         )}
       </div>

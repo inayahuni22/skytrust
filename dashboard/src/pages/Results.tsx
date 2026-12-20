@@ -1,12 +1,29 @@
-// Results. Step 7 adds Recharts charts, the misses table and the post-hoc
-// section. For now: headline numbers and the per-type table from results.json.
+// Results: the drone attack evaluation from results.json.
+//   - headline numbers;
+//   - caught vs missed per type (post-hoc type in its own hatched box);
+//   - detection delay dot strips with the predicted delay band;
+//   - predicted vs actual (caught ranges and delays);
+//   - type x check table;
+//   - every missed event with the reason no check could see it;
+//   - false alarms, post-hoc runs badged.
+// Headline numbers come from seeds frozen before any attack run; anything added
+// after them (the same-timestamp rule, replay_sametime) is marked post-hoc and
+// never mixed into the headline. The page computes nothing but sums for display.
 
 import { dataSource } from "../data";
 import { useAsync } from "../useAsync";
-import { ComingNext, Loaded, PageHeader, Panel, Stat } from "../components/ui";
+import { Loaded, PageHeader, Panel, Stat } from "../components/ui";
+import { CaughtChart } from "./results/CaughtChart";
+import { DelayStrips } from "./results/DelayStrips";
+import { CheckTable, FalseAlarmPanel, MissesTable, PredictionTable } from "./results/Tables";
+
+async function load() {
+  const [res, replays] = await Promise.all([dataSource.getResults(), dataSource.listReplays()]);
+  return { res, replays };
+}
 
 export function Results() {
-  const state = useAsync(() => dataSource.getResults());
+  const state = useAsync(load);
   return (
     <>
       <PageHeader
@@ -14,56 +31,55 @@ export function Results() {
         sub="Detection rate, false alarms and delay per attack type, on pre-registered seeds."
       />
       <Loaded state={state}>
-        {(res) => {
+        {({ res, replays }) => {
           const h = res.headline;
           const events = h.types.reduce((n, t) => n + t.events, 0);
           const caught = h.types.reduce((n, t) => n + t.caught, 0);
           return (
             <div className="flex flex-col gap-4">
               <div className="grid gap-3 sm:grid-cols-3">
-                <Stat label="Attacks caught" value={`${caught}/${events}`} sub={`seeds ${res.provenance.headline_seeds.join(", ")}`} tone="text-accent" />
+                <Stat
+                  label="Attacks caught"
+                  value={`${caught}/${events}`}
+                  sub={`strict count · seeds ${res.provenance.headline_seeds.join(", ")}`}
+                  tone="text-accent"
+                />
                 <Stat
                   label="False alarms"
                   value={h.false_alarms.suspicious}
                   sub={`of ${h.false_alarms.honest_messages.toLocaleString()} honest messages`}
-                  tone={h.false_alarms.suspicious === 0 ? "text-trusted" : "text-warn"}
                 />
                 <Stat label="Thresholds frozen" value={res.provenance.thresholds_frozen} sub="commit, before any attack run" />
               </div>
+              <p className="-mt-1 text-xs text-ink-500">
+                Caught: {res.provenance.caught_definition}
+              </p>
 
-              <Panel title="Per attack type (headline)">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left font-mono text-xs">
-                    <thead className="text-ink-500">
-                      <tr className="border-b border-ink-700">
-                        <th className="py-2 pr-4 font-normal">Type</th>
-                        <th className="py-2 pr-4 text-right font-normal">Caught</th>
-                        <th className="py-2 pr-4 text-right font-normal">Median delay</th>
-                        <th className="py-2 pr-4 text-right font-normal">Max delay</th>
-                        <th className="py-2 font-normal">Prediction</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {h.types.map((t) => (
-                        <tr key={t.type} className="border-b border-ink-700/50 text-ink-300">
-                          <td className="py-2 pr-4 font-sans text-sm text-ink-100">{t.name}</td>
-                          <td className="py-2 pr-4 text-right">{t.caught}/{t.events}</td>
-                          <td className="py-2 pr-4 text-right">{t.delay_median_s ?? "–"} s</td>
-                          <td className="py-2 pr-4 text-right">{t.delay_max_s ?? "–"} s</td>
-                          <td className={`py-2 ${t.prediction_held ? "text-trusted" : "text-warn"}`}>
-                            {t.prediction_held === undefined ? "–" : t.prediction_held ? "held" : "missed"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+              <div className="grid gap-4 xl:grid-cols-2">
+                <Panel title="Caught vs missed per attack type">
+                  <CaughtChart res={res} />
+                </Panel>
+                <Panel title="Detection delay per type">
+                  <DelayStrips res={res} />
+                </Panel>
+              </div>
+
+              <Panel title="Predicted vs actual">
+                <PredictionTable res={res} />
               </Panel>
 
-              <ComingNext step={7}>
-                Charts per check, the {res.misses.events.length} missed events with reasons, and the post-hoc
-                same-timestamp results shown separately.
-              </ComingNext>
+              <Panel title="Which check caught each type">
+                <CheckTable res={res} />
+              </Panel>
+
+              <div className="grid gap-4 xl:grid-cols-[3fr_2fr]">
+                <Panel title={`Missed events (${res.misses.events.length})`}>
+                  <MissesTable res={res} replays={replays} />
+                </Panel>
+                <Panel title="False alarms">
+                  <FalseAlarmPanel res={res} />
+                </Panel>
+              </div>
             </div>
           );
         }}

@@ -3,9 +3,10 @@
 import type { ReactNode } from "react";
 import { dataSource } from "../data";
 
-function Tag({ children, tone }: { children: ReactNode; tone: "warn" | "info" | "muted" }) {
+function Tag({ children, tone }: { children: ReactNode; tone: "notice" | "info" | "muted" }) {
   const tones = {
-    warn: "border-warn/40 bg-warn/10 text-warn",
+    // Neutral, not amber: amber only means Unknown.
+    notice: "border-ink-100/40 bg-ink-100/10 text-ink-100",
     info: "border-accent/40 bg-accent/10 text-accent",
     muted: "border-ink-700 bg-ink-850 text-ink-300",
   };
@@ -37,7 +38,7 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
       <span className="hidden text-xs text-ink-500 lg:inline">Airspace position-report trust checks · Dubai</span>
 
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-        <Tag tone="warn">Simulated data</Tag>
+        <Tag tone="notice">Simulated data</Tag>
         <Tag tone="info">Advisory only</Tag>
         <span className="hidden sm:inline">
           <Tag tone="muted">

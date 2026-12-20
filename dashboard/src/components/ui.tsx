@@ -98,6 +98,28 @@ export function LabelBadge({ label }: { label: Label }) {
   );
 }
 
+/** Marks results from the post-hoc same-timestamp rule (added after the headline). */
+export function PostHocBadge({ title }: { title?: string }) {
+  return (
+    <span
+      className="inline-block shrink-0 rounded border border-dashed border-ink-300/60 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-300"
+      title={title ?? "Added after the headline results; tested on fresh seeds"}
+    >
+      post-hoc
+    </span>
+  );
+}
+
+/** Neutral warning/caveat marker. Deliberately not amber: amber only means Unknown. */
+export function NoteBadge({ children }: { children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded border border-ink-100/50 bg-ink-850 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-100">
+      <span aria-hidden>!</span>
+      {children}
+    </span>
+  );
+}
+
 /** Placeholder for features that arrive in a later build step. */
 export function ComingNext({ step, children }: { step: number; children: ReactNode }) {
   return (
