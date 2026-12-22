@@ -3,6 +3,7 @@
 import { useEffect, useState, type JSX } from "react";
 import { TopBar } from "./components/TopBar";
 import { Sidebar } from "./components/Sidebar";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { pageFromHash, type PageId } from "./pages";
 import { LiveMap } from "./pages/LiveMap";
 import { AttackLab } from "./pages/AttackLab";
@@ -35,7 +36,10 @@ export default function App() {
       <div className="flex min-h-0 flex-1">
         <Sidebar page={page} open={menuOpen} onClose={() => setMenuOpen(false)} />
         <main className="grid-bg min-w-0 flex-1 overflow-y-auto p-4 md:p-6">
-          <View />
+          {/* key: moving to another page clears a crash on the previous one */}
+          <ErrorBoundary key={page}>
+            <View />
+          </ErrorBoundary>
         </main>
       </div>
     </div>

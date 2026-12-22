@@ -24,5 +24,10 @@ export function pageFromHash(hash: string): PageId {
 
 /** The part after the page, e.g. the scenario in "#/lab/jump"; "" if none. */
 export function subFromHash(hash: string): string {
-  return decodeURIComponent(hashParts(hash)[1] ?? "");
+  const raw = hashParts(hash)[1] ?? "";
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw; // a malformed link (e.g. "%E0") shouldn't crash the page
+  }
 }

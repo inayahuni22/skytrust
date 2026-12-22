@@ -16,7 +16,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { dataSource } from "../data";
 import type { MapLayers, Outcome, Replay, ReplayIndexEntry } from "../data/types";
 import { useAsync } from "../useAsync";
-import { InlineLegend, LabelBadge, Loaded } from "../components/ui";
+import { EmptyState, InlineLegend, LabelBadge, Loaded, Notice } from "../components/ui";
 import { AirspaceMap } from "../components/AirspaceMap";
 import { Scrubber, type Lane, type Marker } from "../components/Scrubber";
 import { mmss, utc } from "../format";
@@ -64,22 +64,23 @@ async function loadLab(): Promise<{ map: MapLayers; index: ReplayIndexEntry[] }>
  * The selected scenario lives in the URL (#/lab/<id>) so a link opens it.
  * Default: the first scenario with an attack.
  */
-function useScenario(index: ReplayIndexEntry[]): [string, (id: string) => void] {
-  const read = () => {
+function useScenario(index: ReplayIndexEntry[]): [string, (id: string) => void, string] {
+  // [selected id, id the URL asked for but doesn't exist ("" if none)]
+  const read = (): [string, string] => {
     const wanted = subFromHash(window.location.hash);
-    if (index.some((r) => r.id === wanted)) return wanted;
-    return (index.find((r) => r.outcome !== "clean") ?? index[0]).id;
+    if (index.some((r) => r.id === wanted)) return [wanted, ""];
+    return [(index.find((r) => r.outcome !== "clean") ?? index[0]).id, wanted];
   };
-  const [id, setId] = useState(read);
+  const [[id, missing], setSel] = useState(read);
   useEffect(() => {
-    const onHash = () => setId(read());
+    const onHash = () => setSel(read());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, [index]); // read() only depends on index
   const select = (next: string) => {
     window.location.hash = `#/lab/${encodeURIComponent(next)}`;
   };
-  return [id, select];
+  return [id, select, missing];
 }
 
 // ---------- scenario picker ----------
@@ -461,7 +462,7 @@ function ReplayView({ map, replay, entry, side, groundTruth, setGroundTruth }: {
 }
 
 function Lab({ map, index }: { map: MapLayers; index: ReplayIndexEntry[] }) {
-  const [selected, select] = useScenario(index);
+  const [selected, select, missing] = useScenario(index);
   const entry = index.find((r) => r.id === selected)!;
   const replay = useAsync(() => dataSource.getReplay(selected), [selected]);
   const picker = <Picker index={index} selected={selected} onSelect={select} />;
@@ -477,6 +478,13 @@ function Lab({ map, index }: { map: MapLayers; index: ReplayIndexEntry[] }) {
           Recorded runs with one injected attack each. Thresholds were frozen before any attack ran.
         </p>
       </div>
+      {missing && (
+        <Notice>
+          This link asks for a scenario called <span className="font-mono text-ink-100">{missing}</span>, which isn't
+          in the exported replays. Showing <span className="font-mono text-ink-100">{entry.id}</span> instead; pick
+          another from the list.
+        </Notice>
+      )}
       {replay.status === "ready" && replay.data.id === selected ? (
         // key: a new scenario starts a fresh player at 0 s
         <ReplayView
@@ -491,7 +499,7 @@ function Lab({ map, index }: { map: MapLayers; index: ReplayIndexEntry[] }) {
       ) : (
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
           <div>
-            <Loaded state={replay}>{() => null}</Loaded>
+            <Loaded state={replay} what={`the ${entry.id} replay`} tall>{() => null}</Loaded>
           </div>
           <aside>{picker}</aside>
         </div>
@@ -503,10 +511,13 @@ function Lab({ map, index }: { map: MapLayers; index: ReplayIndexEntry[] }) {
 export function AttackLab() {
   const state = useAsync(loadLab);
   return (
-    <Loaded state={state}>
+    <Loaded state={state} what="the attack scenarios" tall>
       {({ map, index }) =>
         index.length === 0 ? (
-          <p className="text-sm text-ink-300">No replays exported yet (run scripts/export_dashboard.py replays).</p>
+          <EmptyState title="No attack scenarios yet">
+            The replay index is empty. Run <span className="font-mono">python scripts/export_dashboard.py replays</span>{" "}
+            to export them.
+          </EmptyState>
         ) : (
           <Lab map={map} index={index} />
         )

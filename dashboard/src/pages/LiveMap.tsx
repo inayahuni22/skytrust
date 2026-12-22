@@ -12,7 +12,7 @@ import { useMemo, type ReactNode } from "react";
 import { dataSource } from "../data";
 import type { LiveFrame, MapLayers, Replay } from "../data/types";
 import { useAsync } from "../useAsync";
-import { InlineLegend, LabelBadge, Loaded } from "../components/ui";
+import { ErrorState, InlineLegend, LabelBadge, Loaded, LoadingState, Notice } from "../components/ui";
 import { AirspaceMap } from "../components/AirspaceMap";
 import { mmss, utc } from "../format";
 import { buildTracks, snapshotAt, useLoopClock, type AircraftState } from "../playback";
@@ -159,7 +159,7 @@ function ReplayLoopView({ map, clean }: { map: MapLayers; clean: Replay }) {
         >
           <AirspaceMap layers={map} replay={clean} aircraft={aircraft} labels={map.labels} />
         </MapColumn>
-        <TrackedList aircraft={aircraft} t0={clean.t0} />
+        <TrackedList aircraft={aircraft} t0={clean.t0} empty="No drones in view at this point of the replay." />
       </div>
       <Footer feed="Simulated feed" />
     </>
@@ -231,10 +231,15 @@ function LiveFeedView({ map, getLive }: { map: MapLayers; getLive: (since: numbe
     : [];
 
   if (!frame) {
+    // No Retry button: the feed keeps polling on its own and recovers by itself.
     return error ? (
-      <div className="rounded-md border border-suspicious/40 bg-suspicious/10 p-3 font-mono text-xs text-suspicious">{error}</div>
+      <ErrorState
+        what="the live feed"
+        message={error}
+        hint="Check that the local API is running (python -m uvicorn skytrust.api.app:app). The page keeps trying every 2 s."
+      />
     ) : (
-      <div className="animate-pulse font-mono text-xs text-ink-500">Connecting to the live feed…</div>
+      <LoadingState what="the live feed" tall />
     );
   }
 
@@ -243,9 +248,10 @@ function LiveFeedView({ map, getLive }: { map: MapLayers; getLive: (since: numbe
     <>
       <Header status={<LiveStatus frame={frame} />} />
       {error && (
-        <div className="mb-4 rounded-md border border-suspicious/40 bg-suspicious/10 px-3 py-2 font-mono text-xs text-suspicious">
-          Last poll failed: {error}. Showing the last data received.
-        </div>
+        <Notice>
+          <span className="text-ink-100">Connection lost, retrying.</span> Showing the last data received.{" "}
+          <span className="font-mono text-ink-500">{error}</span>
+        </Notice>
       )}
       {adsbError && (
         <div className="mb-4 rounded-md border border-ink-700 bg-ink-850 px-3 py-2 font-mono text-xs text-ink-300">
@@ -300,12 +306,20 @@ function LiveFeedView({ map, getLive }: { map: MapLayers; getLive: (since: numbe
 
 function LiveFeedPage({ getLive }: { getLive: (since: number | null) => Promise<LiveFrame> }) {
   const map = useAsync(() => dataSource.getMap());
-  return <Loaded state={map}>{(m) => <LiveFeedView map={m} getLive={getLive} />}</Loaded>;
+  return (
+    <Loaded state={map} what="the airspace map" tall>
+      {(m) => <LiveFeedView map={m} getLive={getLive} />}
+    </Loaded>
+  );
 }
 
 function ReplayLoopPage() {
   const state = useAsync(loadLoop);
-  return <Loaded state={state}>{(data) => <ReplayLoopView {...data} />}</Loaded>;
+  return (
+    <Loaded state={state} what="the map and the clean replay" tall>
+      {(data) => <ReplayLoopView {...data} />}
+    </Loaded>
+  );
 }
 
 // The source is fixed at build time, so this choice never changes while the page is open.

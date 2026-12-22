@@ -1,5 +1,6 @@
 // Tiny loader hook: runs an async function and tracks loading / error / data.
-// Step 10 polishes the states; this keeps every page honest about them now.
+// `retry()` runs it again (the data sources drop a failed fetch from their
+// cache, so a retry really asks the network again).
 
 import { useEffect, useState } from "react";
 
@@ -8,8 +9,11 @@ export type AsyncState<T> =
   | { status: "error"; error: string }
   | { status: "ready"; data: T };
 
-export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []): AsyncState<T> {
+export type AsyncResult<T> = AsyncState<T> & { retry: () => void };
+
+export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []): AsyncResult<T> {
   const [state, setState] = useState<AsyncState<T>>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0); // bumped by retry()
   useEffect(() => {
     let live = true; // ignore results that arrive after the page changed
     setState({ status: "loading" });
@@ -20,6 +24,6 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []): AsyncSt
     return () => {
       live = false;
     };
-  }, deps); // callers pass the values fn depends on
-  return state;
+  }, [...deps, attempt]); // callers pass the values fn depends on
+  return { ...state, retry: () => setAttempt((n) => n + 1) };
 }

@@ -183,6 +183,10 @@ export function MissesTable({ res, replays }: { res: Results; replays: ReplayInd
     return n;
   });
 
+  if (rows.length === 0) {
+    return <p className="text-sm text-ink-300">No missed events: every headline attack was caught.</p>;
+  }
+
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[720px] text-left font-mono text-xs">

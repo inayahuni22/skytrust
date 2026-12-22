@@ -30,7 +30,7 @@ export function Results() {
         title="Results"
         sub="Detection rate, false alarms and delay per attack type, on pre-registered seeds."
       />
-      <Loaded state={state}>
+      <Loaded state={state} what="the evaluation results" tall>
         {({ res, replays }) => {
           const h = res.headline;
           const events = h.types.reduce((n, t) => n + t.events, 0);

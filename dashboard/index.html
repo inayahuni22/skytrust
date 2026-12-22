@@ -7,8 +7,19 @@
     <meta name="description" content="SkyTrust: advisory trust checks for airspace position reports. Simulated data, advisory only." />
     <title>SkyTrust</title>
   </head>
-  <body>
-    <div id="root"></div>
+  <body style="background:#060a12;color:#93a4bd">
+    <!-- Shown until React mounts (replaced on first render), so a slow load isn't a blank page. -->
+    <div id="root">
+      <div style="display:flex;height:100vh;align-items:center;justify-content:center;font:12px ui-monospace,monospace;letter-spacing:.18em">
+        SKYTRUST · LOADING…
+      </div>
+    </div>
+    <noscript>
+      <p style="padding:24px;font:14px system-ui,sans-serif;color:#dbe4f0">
+        The SkyTrust dashboard needs JavaScript. The project, method and results are described in the README:
+        https://github.com/inayahuni22/skytrust
+      </p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

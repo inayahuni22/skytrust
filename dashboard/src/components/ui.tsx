@@ -1,6 +1,7 @@
 // Small shared building blocks: panels, stat tiles, label legend, load states.
 import type { ReactNode } from "react";
 
+import { dataSource } from "../data";
 import type { AsyncState } from "../useAsync";
 import type { Label } from "../data/types";
 import { LABEL_HEX, LABEL_STYLE, LABEL_TEXT } from "../labels";
@@ -120,29 +121,94 @@ export function NoteBadge({ children }: { children: ReactNode }) {
   );
 }
 
-/** Placeholder for features that arrive in a later build step. */
-export function ComingNext({ step, children }: { step: number; children: ReactNode }) {
+// ---------- loading / error / empty states ----------
+// Neutral greys and the accent only: amber means Unknown and red means Suspicious,
+// so neither is used for "the page is loading" or "a file is missing".
+
+/** Loading placeholder: a pulsing panel the rough size of what is coming. */
+export function LoadingState({ what = "data", tall = false }: { what?: string; tall?: boolean }) {
   return (
-    <div className="flex items-start gap-3 rounded-md border border-dashed border-ink-700 bg-ink-950/60 p-4 text-sm text-ink-300">
-      <span className="rounded bg-ink-850 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">
-        Step {step}
-      </span>
-      <div>{children}</div>
+    <div
+      role="status"
+      aria-live="polite"
+      className={`flex flex-col justify-center gap-3 rounded-lg border border-ink-700 bg-ink-900/60 p-5 ${tall ? "min-h-[clamp(360px,62vh,640px)]" : "min-h-32"}`}
+    >
+      <div className="flex items-center gap-2 font-mono text-xs text-ink-300">
+        <span className="h-3 w-3 animate-spin rounded-full border-2 border-ink-700 border-t-accent" aria-hidden />
+        Loading {what}…
+      </div>
+      <div className="space-y-2" aria-hidden>
+        <div className="h-2 w-2/3 animate-pulse rounded bg-ink-850" />
+        <div className="h-2 w-1/2 animate-pulse rounded bg-ink-850" />
+      </div>
     </div>
   );
 }
 
-/** Renders loading / error, or the children once the data is ready. */
-export function Loaded<T>({ state, children }: { state: AsyncState<T>; children: (data: T) => ReactNode }) {
-  if (state.status === "loading") {
-    return <div className="animate-pulse font-mono text-xs text-ink-500">Loading…</div>;
-  }
-  if (state.status === "error") {
-    return (
-      <div className="rounded-md border border-suspicious/40 bg-suspicious/10 p-3 font-mono text-xs text-suspicious">
-        {state.error}
+/** What to try when data doesn't load, depending on where it comes from. */
+function errorHint(): string {
+  return dataSource.kind === "api"
+    ? "Check that the local API is running (python -m uvicorn skytrust.api.app:app) and that VITE_API_URL points at it."
+    : "The precomputed data files could not be read. Check your connection and retry; locally, re-run scripts/export_dashboard.py.";
+}
+
+/** Error panel with the technical message, a hint and an optional Retry button. */
+export function ErrorState({ what = "data", message, hint, onRetry }: {
+  what?: string;
+  message: string;
+  hint?: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <div role="alert" className="rounded-lg border border-ink-500/60 bg-ink-900/90 p-5">
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-ink-100/50 font-mono text-[11px] text-ink-100" aria-hidden>
+          !
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-semibold text-ink-100">Couldn't load {what}</h2>
+          <p className="mt-1 text-sm text-ink-300">{hint ?? errorHint()}</p>
+          <p className="mt-2 break-words rounded bg-ink-950/70 px-2 py-1.5 font-mono text-[11px] text-ink-500">{message}</p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-3 rounded border border-accent/50 bg-accent/10 px-3 py-1 font-mono text-xs text-accent hover:bg-accent/20"
+            >
+              Retry
+            </button>
+          )}
+        </div>
       </div>
-    );
-  }
+    </div>
+  );
+}
+
+/** Nothing to show (not an error): a dashed panel with a short explanation. */
+export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="rounded-lg border border-dashed border-ink-700 bg-ink-950/60 p-6 text-sm">
+      <p className="font-medium text-ink-100">{title}</p>
+      {children && <div className="mt-1 text-ink-300">{children}</div>}
+    </div>
+  );
+}
+
+/** One-line neutral notice, e.g. for a link that names something that doesn't exist. */
+export function Notice({ children }: { children: ReactNode }) {
+  return (
+    <div className="mb-4 rounded-md border border-ink-700 bg-ink-850 px-3 py-2 text-xs text-ink-300">{children}</div>
+  );
+}
+
+/** Renders loading / error (with Retry), or the children once the data is ready. */
+export function Loaded<T>({ state, what, tall, children }: {
+  state: AsyncState<T> & { retry?: () => void };
+  what?: string;
+  tall?: boolean;
+  children: (data: T) => ReactNode;
+}) {
+  if (state.status === "loading") return <LoadingState what={what} tall={tall} />;
+  if (state.status === "error") return <ErrorState what={what} message={state.error} onRetry={state.retry} />;
   return <>{children(state.data)}</>;
 }

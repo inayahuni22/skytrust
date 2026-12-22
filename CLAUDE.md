@@ -116,7 +116,10 @@ Build order (one commit per step):
        Frame = report_entry shape (no truth) + aircraft, active (server decides who went quiet), routes,
        attack, status. /api/health adds "live". Top bar: "Local API · Live simulation + clone attack";
        adsb mode tag "Live map: real ADS-B". Static build tree-shakes the API client out (0 refs).
-10. [ ] polish: loading/empty/error states, README run + deploy section
+10. [done] polish: shared LoadingState / ErrorState (Retry) / EmptyState / Notice in components/ui.tsx (neutral
+       ink, never amber/red); useAsync gains retry(); ErrorBoundary per page (keyed by page); unknown #/lab/<id> and
+       #/alerts/<id> links say so; malformed hash no longer throws; index.html first-paint + noscript.
+       Root README.md for recruiters/reviewers (demo link + screenshot are TODO placeholders).
 
 ## Environment
 Windows, PowerShell, VS Code, Python venv in .venv.

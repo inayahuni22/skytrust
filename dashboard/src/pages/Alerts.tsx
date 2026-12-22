@@ -16,7 +16,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import { dataSource } from "../data";
 import type { CheckName, Episode, Replay, ReplayIndexEntry, Report } from "../data/types";
 import { useAsync } from "../useAsync";
-import { LabelBadge, Loaded, PageHeader, PostHocBadge } from "../components/ui";
+import { EmptyState, LabelBadge, Loaded, PageHeader, PostHocBadge } from "../components/ui";
 import { LABEL_HEX, LABEL_TEXT } from "../labels";
 import { EPISODE_TRUTH_HEX, EPISODE_TRUTH_TEXT, TRUTH_HEX, TRUTH_TEXT } from "../truth";
 import { mmss, utc } from "../format";
@@ -45,13 +45,16 @@ async function loadAlerts(): Promise<AlertItem[]> {
   return items;
 }
 
-/** Selected episode from the URL; "" if none or unknown. */
-function useSelected(items: AlertItem[]): [string, (key: string) => void] {
-  const read = () => {
+/**
+ * Selected episode from the URL; "" if none or unknown. The third value is a
+ * key the URL asked for that doesn't exist ("" if none), so the page can say so.
+ */
+function useSelected(items: AlertItem[]): [string, (key: string) => void, string] {
+  const read = (): [string, string] => {
     const wanted = subFromHash(window.location.hash);
-    return items.some((a) => a.key === wanted) ? wanted : "";
+    return items.some((a) => a.key === wanted) ? [wanted, ""] : ["", wanted];
   };
-  const [key, setKey] = useState(read);
+  const [[key, missing], setKey] = useState(read);
   useEffect(() => {
     const onHash = () => setKey(read());
     window.addEventListener("hashchange", onHash);
@@ -60,7 +63,7 @@ function useSelected(items: AlertItem[]): [string, (key: string) => void] {
   const select = (next: string) => {
     window.location.hash = `#/alerts/${encodeURIComponent(next)}`;
   };
-  return [key, select];
+  return [key, select, missing];
 }
 
 // ---------- small badges ----------
@@ -510,7 +513,7 @@ function EpisodeDetail({ item }: { item: AlertItem }) {
 // ---------- page ----------
 
 function AlertsView({ items }: { items: AlertItem[] }) {
-  const [selected, select] = useSelected(items);
+  const [selected, select, missing] = useSelected(items);
   const item = items.find((a) => a.key === selected);
   const replays = new Set(items.map((a) => a.entry.id)).size;
 
@@ -537,9 +540,15 @@ function AlertsView({ items }: { items: AlertItem[] }) {
           // key: a new episode resets the picked report to its onset
           <EpisodeDetail key={item.key} item={item} />
         ) : (
-          <div className="rounded-md border border-dashed border-ink-700 bg-ink-950/60 p-6 text-sm text-ink-300">
-            Pick an episode to see each check's verdict and the episode timeline.
-          </div>
+          <EmptyState title={missing ? "That alert isn't here" : "No episode selected"}>
+            {missing ? (
+              <>
+                This link asks for episode <span className="font-mono text-ink-100">{missing}</span>, which isn't in
+                the exported replays.{" "}
+              </>
+            ) : null}
+            Pick an episode on the left to see each check's verdict and the episode timeline.
+          </EmptyState>
         )}
       </section>
     </div>
@@ -554,10 +563,13 @@ export function Alerts() {
         title="Alerts"
         sub={`Stretches of ${LABEL_TEXT.suspicious} reports on one aircraft, ended by a gap of more than 10 s. Display only.`}
       />
-      <Loaded state={state}>
+      <Loaded state={state} what="the alert episodes from every replay" tall>
         {(items) =>
           items.length === 0 ? (
-            <p className="text-sm text-ink-300">No alert episodes in the exported replays.</p>
+            <EmptyState title="No alerts">
+              None of the exported replays has a {LABEL_TEXT.suspicious} report, so there are no episodes to list.
+              Unknown is never an alert.
+            </EmptyState>
           ) : (
             <AlertsView items={items} />
           )
