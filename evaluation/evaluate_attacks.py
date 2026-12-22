@@ -1,6 +1,6 @@
 """
 Drone attack evaluation (Week 3), against the pre-registered predictions in NOTES.md.
-Thresholds are frozen (NOTES.md, commit 35b1c6e); nothing here is tuned.
+Thresholds are frozen (NOTES.md, commit 56947df); nothing here is tuned.
 
 For each attack run in data/sim/attacks/ (seeds >= 1000):
   1. All 8 checks + combiner over the reports in ARRIVAL order (recovery off).

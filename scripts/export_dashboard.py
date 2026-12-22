@@ -241,8 +241,8 @@ def build_results():
         "provenance": {
             "headline_seeds": [int(s) for s in HEADLINE_SEEDS],
             "posthoc_seeds": [int(s) for s in POSTHOC_SEEDS],
-            "thresholds_frozen": "35b1c6e",
-            "predictions_committed": "d2630f3",
+            "thresholds_frozen": "56947df",
+            "predictions_committed": "9145ac3",
             "caught_definition": "an event is caught when a falsified or injected message is labelled "
                                  "Suspicious (strict count). The pre-registered count also accepted the "
                                  "real drone's first report after the attack; both are given.",
@@ -415,7 +415,7 @@ def build_replay(s, route_rows, params):
     replay = {"schema": SCHEMA, "id": s["id"], "type": s["type"], "posthoc": s["posthoc"],
               "summary": SUMMARIES[s["type"]],
               "source": {"run": s["run"], "seed": int(seed_of(s["run"])),
-                         "rules": "thresholds frozen at 35b1c6e; same-timestamp rule on; recovery off"},
+                         "rules": "thresholds frozen at 56947df; same-timestamp rule on; recovery off"},
               "t0": round(lo, 1), "duration_s": round(hi - lo, 1), "checks": CHECKS,
               "aircraft": [{"id": i, "callsign": s["callsigns"].get(i), "kind": "drone",
                             "role": "victim" if i == s["victim"] else "background",

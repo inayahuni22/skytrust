@@ -751,7 +751,7 @@ stale or missing position, do not count as "seen off". Rationale: a return
 needs a departure first. If every report since the flag fits the anchor
 track, we can't tell which side is real, so nothing is cleared.
 
-**Everything else unchanged** from commit 0548975: tolerances and caps in
+**Everything else unchanged** from commit 5d8abe4: tolerances and caps in
 `skytrust/recovery.py` (drones: 145 / 880 / 2,340 / 4,555 m, cap 120 s), all
 available tests must pass to close, only movement/dynamics/kinematics flags are
 discounted, never rss/route, episode records instead of rewriting.
@@ -1057,7 +1057,7 @@ Any future ML should:
 
 ## PRE-REGISTERED PREDICTIONS: drone attack evaluation (written 2026-12-15)
 
-Written after the threshold freeze (commit 35b1c6e) and **before any attack run
+Written after the threshold freeze (commit 56947df) and **before any attack run
 exists** (data/sim/attacks/ is empty). Reasoned from the frozen thresholds and
 the injector's parameter ranges only; expected fractions below come from
 sampling those ranges, not from any run.
@@ -1147,7 +1147,7 @@ the episode counts as "in the same episode" for the seen-off test.
 
 Script: `evaluation/evaluate_attacks.py`. Runs `20261215_120617_s1101`,
 `20261215_120631_s1102`, `20261215_120645_s1103` (wind 4.9 / 7.8 / 5.2 m/s),
-144 events, thresholds frozen (35b1c6e), predictions committed first (d2630f3).
+144 events, thresholds frozen (56947df), predictions committed first (9145ac3).
 The pre-registered rule was implemented as `Combiner(departure_rule=True)`.
 
 **Flaw in my pre-registered "caught" definition.** The window [start, end + 1 s]

@@ -121,3 +121,9 @@ is blocked and its WASI fallback can't resolve C:\ paths) with rollup overridden
   check, explain the logic and threshold in plain words, then write the code.
 - Keep code simple and commented. Small steps; one feature at a time.
 - Don't commit data/ or .venv/.
+- Never add Co-Authored-By or any other AI attribution lines (e.g. "Generated with
+  Claude Code") to commit messages or PR descriptions.
+- Commit hashes are cited as provenance (NOTES.md, scripts/export_dashboard.py,
+  evaluation/evaluate_attacks.py, exported JSON). History was rewritten on 2026-12-22
+  to drop attribution trailers: thresholds frozen = 56947df (was 35b1c6e), predictions
+  committed = 9145ac3 (was d2630f3). Old history is on branch backup/pre-trailer-strip.
