@@ -14,7 +14,7 @@ committed before any attack was run. SkyTrust never controls anything.
 **Live demo:** [skytrust-lemon.vercel.app](https://skytrust-lemon.vercel.app)
 (static site, opens instantly, no backend)
 
-![SkyTrust Live map: simulated drones over Dubai labelled Trusted, with no-fly zones, receivers and an injected clone attack about to start](docs/screenshot.png)
+![SkyTrust Attack lab: a cloned drone ID, shifted 1,014 m, caught after 2.1 s by the movement and duplicate-ID checks](docs/screenshot.png)
 
 > Personal cybersecurity portfolio project (final-year Computer Science, Cybersecurity,
 > University of Wollongong in Dubai). Advisory only. Simulated data unless stated otherwise.
