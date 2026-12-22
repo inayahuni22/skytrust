@@ -46,12 +46,13 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from skytrust.checks.route import load_routes  # noqa: E402
 from skytrust.combiner import DISPLAY, Combiner  # noqa: E402
-from skytrust.serialize import CHECKS, SCHEMA, alert_episodes, flagged_checks, report_entry  # noqa: E402
+from skytrust.serialize import (  # noqa: E402
+    CHECKS, EXPORT_DIR, SCHEMA, alert_episodes, flagged_checks, report_entry)
 from skytrust.sim.drones import AIRPORTS, NO_FLY_RADIUS_M  # noqa: E402
 from skytrust.sim.radio import RANGE_M, RECEIVERS  # noqa: E402
 
 ATTACK_DIR = ROOT / "data" / "sim" / "attacks"
-OUT_DIR = ROOT / "dashboard" / "public" / "data"
+OUT_DIR = EXPORT_DIR    # dashboard/public/data (the API reads the same folder)
 HEADLINE_SEEDS = ("1101", "1102", "1103")
 POSTHOC_SEEDS = ("1201", "1202", "1203")
 HEADLINE_TYPES = ["jump", "drift", "position_only", "clone", "replay", "gps_spoof"]

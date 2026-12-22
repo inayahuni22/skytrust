@@ -23,9 +23,14 @@ Alert episodes (display only, NOT the combiner's recovery episodes, which stay
 off): one stretch of Suspicious reports on one ID, where a gap of more than
 EPISODE_GAP_S without a Suspicious report ends the stretch. The gap only
 groups flags for the alert list; it changes no verdict.
+
+Exported files: scripts/export_dashboard.py writes them to EXPORT_DIR, and the
+local FastAPI app reads them back with read_export, so both serve the same files.
 """
 
+import json
 import math
+from pathlib import Path
 
 from skytrust.checks.result import Verdict
 from skytrust.combiner import INDEPENDENT_CHECKS, Label
@@ -35,6 +40,21 @@ CHECKS = ["movement", "dynamics", "kinematics", "rss", "route", "network", "time
 CODES = {Verdict.OK: "O", Verdict.UNKNOWN: "U", Verdict.SUSPICIOUS: "S"}
 TRUSTED_LABELS = {Label.TRUSTED.value, Label.CONSISTENT.value}
 EPISODE_GAP_S = 10.0     # display grouping only: clone/replay flags arrive every 1-2 s
+EXPORT_DIR = Path(__file__).resolve().parent.parent / "dashboard" / "public" / "data"
+
+
+class SchemaMismatch(ValueError):
+    """An exported file was written for a different SCHEMA: re-run the export."""
+
+
+def read_export(rel_path, data_dir=EXPORT_DIR):
+    """Load one exported JSON file (e.g. "results.json", "replays/index.json").
+    A file that carries a "schema" number must match SCHEMA (lists like index.json
+    carry none). Raises FileNotFoundError if the export has not been run."""
+    obj = json.loads((Path(data_dir) / rel_path).read_text(encoding="utf-8"))
+    if isinstance(obj, dict) and "schema" in obj and obj["schema"] != SCHEMA:
+        raise SchemaMismatch(f"{rel_path} has schema {obj['schema']}, expected {SCHEMA}")
+    return obj
 
 
 def _num(x, digits):

@@ -80,3 +80,20 @@ def test_episodes_are_per_id_and_honest_only_is_a_false_alarm():
 
 def test_unknown_is_never_an_episode():
     assert alert_episodes([entry(0, "unknown", "UUUUUUUU")]) == []
+
+
+def test_read_export_checks_the_schema(tmp_path):
+    import json
+
+    import pytest
+
+    from skytrust.serialize import SCHEMA, SchemaMismatch, read_export
+    (tmp_path / "ok.json").write_text(json.dumps({"schema": SCHEMA, "x": 1}), encoding="utf-8")
+    (tmp_path / "old.json").write_text(json.dumps({"schema": SCHEMA + 1}), encoding="utf-8")
+    (tmp_path / "list.json").write_text("[1, 2]", encoding="utf-8")    # lists carry no schema
+    assert read_export("ok.json", tmp_path)["x"] == 1
+    assert read_export("list.json", tmp_path) == [1, 2]
+    with pytest.raises(SchemaMismatch):
+        read_export("old.json", tmp_path)
+    with pytest.raises(FileNotFoundError):
+        read_export("missing.json", tmp_path)

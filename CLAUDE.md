@@ -72,7 +72,7 @@ Decisions:
   Size test: every JSON file < 1 MB.
 - Source switch: build-time env VITE_DATA_SOURCE=static|api (default static),
   VITE_API_URL for api. One DataSource interface, staticSource + apiSource.
-- API (local): GET /api/health, /api/replays, /api/replays/{id}, /api/results,
+- API (local): GET /api/health, /api/replays, /api/replays/{id}, /api/results, /api/map,
   /api/live?since=t (same report shape). SKYTRUST_LIVE=sim|adsb; adsb polls
   adsb.lol every 180 s (<= 480 requests/day). Dashboard polls every 2 s.
 
@@ -104,7 +104,10 @@ Build order (one commit per step):
        #64748b. Amber only means Unknown: "Simulated data" and warnings ("wrong") use neutral ink;
        the warn token is gone. Alerts: clone/replay episodes note that SkyTrust labels the ID, not
        the transmitter.
-8. [ ] FastAPI: health, replays, results endpoints + tests
+8. [done] FastAPI (skytrust/api/app.py): health, results, map, replays, replays/{id}. Serves the
+       exported files via serialize.read_export (schema-checked; EXPORT_DIR shared with the export
+       script), read per request. Replay ids only from the index (404 otherwise); 503 if the export
+       is missing. CORS for the Vite dev server. Run: python -m uvicorn skytrust.api.app:app --reload
 9. [ ] live sources (sim, adsb), /api/live, apiSource + env switch
 10. [ ] polish: loading/empty/error states, README run + deploy section
 
