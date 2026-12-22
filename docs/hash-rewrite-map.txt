@@ -1,0 +1,33 @@
+# Commit hash map: history rewrite on 2026-12-22 (AI attribution trailers removed)
+# Trees, authors and dates unchanged. Old history: local branch backup/pre-trailer-strip.
+# old     new      subject
+ffb3477 94be369  Week 4 step 7: Results page; ID-not-transmitter note; amber only means Unknown
+a182f63 ed815cc  Week 4 step 6: Alerts page; Ground truth toggle; slate "not caught"
+e476c94 dab4b44  Week 4 step 5: Attack lab playback; Unknown amber; Esri attribution visible
+b7f7c4c ec022c3  Week 4 step 4: airspace map, Live map loops the clean replay
+6a9b077 fdf0c70  Week 4 step 3: dashboard scaffold (Vite, React, TS, Tailwind, staticSource)
+f9b7b23 9150271  Week 4 step 2: replay export for the dashboard (10 replays, map layers)
+03fe90d 2a245ca  Week 4 step 1: dashboard JSON format and results.json export
+23f21ec 7790ab9  Post-hoc same-timestamp rule in the timestamp check; evaluation summary
+3763d98 ffdeeed  NOTES: list every missed gps_spoof event clearly
+72835f6 6bb099e  Drone attack evaluation and pre-registered recovery test; results vs predictions
+d2630f3 9145ac3  Pre-register predictions for the drone attack evaluation
+35b1c6e 56947df  Freeze all thresholds; drop ML layer from scope
+330c42a 868540f  Add timestamp/replay and duplicate-ID checks; wire into combiner
+0f3aa7f 2dd1688  Add in-flight GPS spoof attack to the drone simulator
+0fd86f0 3522d4a  Add drone attack injector: jump, drift, position-only, clone, replay
+af7e6ca 052b5a2  Add network-position check and per-receiver RSS for drones
+97ba94a 0c743d8  Simulator radio side: receivers, rss, network feed; honest/attack split
+39ccb3a 4a53b76  Pre-register the drone recovery rule for Week 3
+0548975 5d8abe4  Add "which side is real" recovery step to the combiner, off by default
+82ba884 95bd1a9  Add basic verdict combiner; kinematics drone heading tolerance 15 deg
+bbca3d0 ffd1e01  Add route check for drones; simulator v3 with wind gusts
+018c6a0 102d346  Add RSS independent-source check (step test, frozen baseline)
+e6e563c d5ae4d8  Add rss/doppler probes, findings and .gitattributes
+0968585 089261b  Add kinematic-consistency check with split-half validation
+f635ef6 b0c0fe3  Add dynamics check (impossible speed/heading changes); realistic drone turns
+4f14426 e32be49  Add impossible-movement check with sticky verdict, tests and validation
+743265d e2a035d  Add honest drone traffic simulator for Dubai
+65c9fea f2ffe5b  Add Mendeley ADS-B injection dataset downloader; note live coverage limit
+cacdb58 1d91fc8  Add adsb.lol ADS-B collector and update project plan
+f913838 f913838  Project setup and OpenSky collector
