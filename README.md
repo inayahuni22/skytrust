@@ -1,23 +1,24 @@
 # SkyTrust
 
-**Can you trust where an aircraft says it is?** SkyTrust is an advisory dashboard
-that checks whether airspace position reports are believable. It reads position
-reports from real aircraft over Dubai and from simulated drones. Each report goes
-through eight explainable rule-based checks (impossible jumps, replayed timestamps,
-one ID in two places, leaving the filed route, signal strength that doesn't fit,
-disagreement with an independent network fix, and more). Every aircraft gets a label
-of **Trusted**, **Unknown** or **Suspicious**, with the reasons. Missing evidence
-means Unknown, never Suspicious. The checks were evaluated against six drone attack
-types from my own attack injector. Thresholds were frozen and predictions were
-committed before any attack was run. SkyTrust never controls anything.
+**Can you trust where an aircraft says it is?** SkyTrust is an advisory dashboard that
+runs every position report, from real aircraft over Dubai and from simulated drones,
+through eight explainable rule-based checks. Each aircraft is labelled **Trusted**,
+**Unknown** or **Suspicious** with the reasons, and missing evidence means Unknown,
+never Suspicious. SkyTrust never controls anything.
 
 **Live demo:** [skytrust-lemon.vercel.app](https://skytrust-lemon.vercel.app)
 (static site, opens instantly, no backend)
 
+- **125/144** attack events caught across six attack types
+- **0 false alarms** on 217,092 honest drone messages
+- Thresholds frozen and predictions committed **before any attack run**
+
 ![SkyTrust Attack lab: a cloned drone ID, shifted 1,014 m, caught after 2.1 s by the movement and duplicate-ID checks](docs/screenshot.png)
 
 > Personal cybersecurity portfolio project (final-year Computer Science, Cybersecurity,
-> University of Wollongong in Dubai). Advisory only. Simulated data unless stated otherwise.
+> University of Wollongong in Dubai). SkyTrust began as my idea at the
+> **NavX Academia Hackathon 2026**, where our team was **first runner-up in Cyber-Secure Skies**.
+> Advisory only, and not affiliated with any aviation authority. Simulated data unless stated otherwise.
 
 ---
 
@@ -32,6 +33,7 @@ committed before any attack was run. SkyTrust never controls anything.
 - [Run it](#run-it)
 - [Data sources, licences and citations](#data-sources-licences-and-citations)
 - [Future work](#future-work)
+- [Author](#author)
 
 ---
 
@@ -186,7 +188,8 @@ I report the misses because they show where rule-based checking runs out:
   I built both the simulator and the checks. Real aircraft in the live feed have
   no per-receiver signal, flight plan or network fix, so they can at best be
   "Trusted (consistent)".
-- **Thin live coverage.** Free ADS-B networks see only about 1-7 aircraft over Dubai at a time.
+- **Thin live coverage.** Free ADS-B networks see roughly 1–20 aircraft over Dubai depending on time of day
+  (adsb.lol saw 19 in daytime).
   The labelled dataset and the simulator carry the evaluation.
 
 ---
@@ -328,6 +331,6 @@ Third-party data and tiles above keep their own licences and terms.
 
 ---
 
-SkyTrust began as my idea at the **NavX Academia Hackathon 2026**, where our team
-was **first runner-up in Cyber-Secure Skies**. This repository is a personal project
-and is not affiliated with any aviation authority.
+## Author
+
+Inayah Imran
