@@ -220,3 +220,47 @@ export interface Results {
     };
   };
 }
+
+// ---------- local API only (GET /api/health, GET /api/live) ----------
+
+/** Which live source the local API runs (skytrust/live.py describe). */
+export interface LiveInfo {
+  source: "sim" | "adsb";
+  label: string;
+  attack: string | null; // sim only: SKYTRUST_ATTACK
+  seed: number | null;
+}
+
+export interface Health {
+  status: string;
+  schema: number;
+  replays: number;
+  live: LiveInfo;
+}
+
+/** One /api/live response (skytrust/live.py LiveFeed.frame). Times are on the feed clock (t0 + t). */
+export interface LiveFrame {
+  schema: number;
+  source: "sim" | "adsb";
+  label: string;
+  t0: number;
+  now: number; // pass back as `since`
+  history_s: number;
+  stale_s: number;
+  poll_s: number;
+  ended: boolean;
+  aircraft: Aircraft[];
+  active: string[]; // ids heard in the last stale_s (the server decides who has gone quiet)
+  routes: Record<string, Route>;
+  attack: { type: string; victim: string; params: Record<string, number | boolean>; start: number; end: number } | null;
+  status: {
+    poll_interval_s: number;
+    daily_cap: number;
+    requests_today: number;
+    last_poll: number | null;
+    next_poll_in_s: number | null;
+    aircraft_in_box: number | null;
+    error: string | null;
+  } | null;
+  reports: Report[]; // same shape as a replay's reports, without `truth`
+}

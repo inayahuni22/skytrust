@@ -81,20 +81,26 @@ function BaseTiles() {
 
 const fmt = (x: number | null, d = 5) => (x === null ? "n/a" : x.toFixed(d));
 
-export function AirspaceMap({ layers, replay, aircraft, labels, highlightId }: {
+export function AirspaceMap({ layers, replay, aircraft, labels, highlightId, fit = "traffic" }: {
   layers: MapLayers;
-  replay: Replay;
+  /** A replay, or the live feed's buffer: reports frame the map, routes are drawn. */
+  replay: Pick<Replay, "reports" | "routes">;
   aircraft: AircraftState[];
   labels?: Record<Label, string>;
   /** Aircraft ID to ring in cyan (the Attack lab's victim). */
   highlightId?: string;
+  /** "traffic": frame the reports and receivers; "bbox": the whole Dubai box (live aircraft). */
+  fit?: "traffic" | "bbox";
 }) {
-  // Frame the map on the replay's traffic and the receivers once, when it loads.
+  // Frame the map once, when it loads (later changes to `replay` don't move it).
   const bounds = useMemo(() => {
+    if (fit === "bbox") {
+      return L.latLngBounds([layers.bbox.lat[0], layers.bbox.lon[0]], [layers.bbox.lat[1], layers.bbox.lon[1]]);
+    }
     const pts: [number, number][] = layers.receivers.map((r) => [r.lat, r.lon]);
     for (const r of replay.reports) if (r.lat !== null && r.lon !== null) pts.push([r.lat, r.lon]);
     return L.latLngBounds(pts);
-  }, [layers, replay]);
+  }, [layers, replay, fit]);
 
   return (
     <MapContainer

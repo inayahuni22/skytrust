@@ -17,7 +17,10 @@ def on_disk(rel_path):
 def test_health():
     r = client.get("/api/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "schema": SCHEMA, "replays": len(on_disk("replays/index.json"))}
+    body = r.json()
+    assert {k: body[k] for k in ("status", "schema", "replays")} == {
+        "status": "ok", "schema": SCHEMA, "replays": len(on_disk("replays/index.json"))}
+    assert body["live"]["source"] in ("sim", "adsb")
 
 
 def test_results_and_map_are_the_exported_files():

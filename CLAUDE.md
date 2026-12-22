@@ -108,7 +108,14 @@ Build order (one commit per step):
        exported files via serialize.read_export (schema-checked; EXPORT_DIR shared with the export
        script), read per request. Replay ids only from the index (404 otherwise); 503 if the export
        is missing. CORS for the Vite dev server. Run: python -m uvicorn skytrust.api.app:app --reload
-9. [ ] live sources (sim, adsb), /api/live, apiSource + env switch
+9. [done] live sources (skytrust/live.py), GET /api/live?since=t, apiSource + VITE_DATA_SOURCE switch.
+       sim: 10 drones, seed 2001 (SKYTRUST_SEED), 1 h played in real time from the first /api/live
+       request, 300 s warm-up run at once. SKYTRUST_ATTACK=<type> injects one attack 60 s after feed
+       start, 300 s long, params drawn from the injector's ranges (can be missed). adsb: background
+       poll every 180 s from the first request, hard cap 480/day (UTC), shared client skytrust/adsb.py.
+       Frame = report_entry shape (no truth) + aircraft, active (server decides who went quiet), routes,
+       attack, status. /api/health adds "live". Top bar: "Local API · Live simulation + clone attack";
+       adsb mode tag "Live map: real ADS-B". Static build tree-shakes the API client out (0 refs).
 10. [ ] polish: loading/empty/error states, README run + deploy section
 
 ## Environment

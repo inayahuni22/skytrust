@@ -1,8 +1,7 @@
 // One interface for "where the data comes from". The pages only talk to this,
-// so switching from the static demo to the local FastAPI app (step 9) changes
-// no page code.
+// so switching from the static demo to the local FastAPI app changes no page code.
 
-import type { MapLayers, Replay, ReplayIndexEntry, Results } from "./types";
+import type { Health, LiveFrame, MapLayers, Replay, ReplayIndexEntry, Results } from "./types";
 
 export type SourceKind = "static" | "api";
 
@@ -14,4 +13,8 @@ export interface DataSource {
   getResults(): Promise<Results>;
   listReplays(): Promise<ReplayIndexEntry[]>;
   getReplay(id: string): Promise<Replay>;
+  /** API only: which live source the server runs. */
+  getHealth?(): Promise<Health>;
+  /** API only: live reports newer than feed time `since` (null = recent history). */
+  getLive?(since: number | null): Promise<LiveFrame>;
 }

@@ -1,7 +1,22 @@
 // Top bar: SkyTrust brand, the two standing disclaimers, and the active data source.
+// In api mode it asks /api/health which live source the server runs (sim, with
+// or without an injected attack, or real ADS-B) and says so.
 
 import type { ReactNode } from "react";
 import { dataSource } from "../data";
+import type { Health } from "../data/types";
+import { useAsync, type AsyncState } from "../useAsync";
+
+const getHealth: () => Promise<Health | null> = dataSource.getHealth ?? (async () => null);
+
+/** "Static replay", or e.g. "Local API · Live simulation + clone attack". */
+function sourceText(health: AsyncState<Health | null>): string {
+  if (dataSource.kind === "static") return dataSource.label;
+  if (health.status === "loading") return `${dataSource.label} · connecting`;
+  if (health.status === "error" || !health.data) return `${dataSource.label} · unreachable`;
+  const live = health.data.live;
+  return `${dataSource.label} · ${live.label}${live.attack ? ` + ${live.attack} attack` : ""}`;
+}
 
 function Tag({ children, tone }: { children: ReactNode; tone: "notice" | "info" | "muted" }) {
   const tones = {
@@ -18,6 +33,9 @@ function Tag({ children, tone }: { children: ReactNode; tone: "notice" | "info" 
 }
 
 export function TopBar({ onMenu }: { onMenu: () => void }) {
+  const health = useAsync(getHealth);
+  // Real aircraft on the Live map; every other page is still simulated/evaluation data.
+  const realAdsb = health.status === "ready" && health.data?.live.source === "adsb";
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink-700 bg-ink-900/95 px-3 backdrop-blur md:px-4">
       <button
@@ -38,11 +56,11 @@ export function TopBar({ onMenu }: { onMenu: () => void }) {
       <span className="hidden text-xs text-ink-500 lg:inline">Airspace position-report trust checks · Dubai</span>
 
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-        <Tag tone="notice">Simulated data</Tag>
+        <Tag tone="notice">{realAdsb ? "Live map: real ADS-B" : "Simulated data"}</Tag>
         <Tag tone="info">Advisory only</Tag>
         <span className="hidden sm:inline">
           <Tag tone="muted">
-            Source: <span className="text-ink-100">{dataSource.label}</span>
+            Source: <span className="text-ink-100">{sourceText(health)}</span>
           </Tag>
         </span>
       </div>

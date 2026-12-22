@@ -23,8 +23,11 @@ export interface Track {
   reports: Report[];
 }
 
+/** What buildTracks needs: a replay, or the live feed's buffer (attack null, no truth tags). */
+export type TrackSource = Pick<Replay, "attack" | "reports" | "aircraft">;
+
 /** True if the victim's ID has honest and injected reports during the attack (two transmitters). */
-export function hasSecondTransmitter(replay: Replay): boolean {
+export function hasSecondTransmitter(replay: TrackSource): boolean {
   const a = replay.attack;
   if (!a) return false;
   let honest = false;
@@ -41,7 +44,7 @@ export function hasSecondTransmitter(replay: Replay): boolean {
  * `useTruth` false draws every report under one ID as one track, which is what
  * SkyTrust itself receives (the Attack lab's "Ground truth" toggle).
  */
-export function buildTracks(replay: Replay, useTruth = true): Track[] {
+export function buildTracks(replay: TrackSource, useTruth = true): Track[] {
   const split = useTruth && hasSecondTransmitter(replay);
   const victim = replay.attack?.victim;
   const byKey = new Map<string, Report[]>();
