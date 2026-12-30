@@ -14,7 +14,6 @@ import type { AircraftState } from "../playback";
 
 const ZONE_RED = "#f43f5e";
 const NEUTRAL = "#93a4bd";
-const ACCENT = "#22d3ee"; // keep in step with --color-accent in index.css
 
 // Small plane glyph at the centre of each no-fly zone (airports), with its name.
 const zoneIcon = (name: string) =>
@@ -37,6 +36,9 @@ const receiverIcon = (id: string) =>
     html: `<div class="flex items-center gap-1 font-mono text-[9px]" style="color:${NEUTRAL}">
       <span style="width:8px;height:8px;transform:rotate(45deg);border:1.5px solid ${NEUTRAL};background:#0b1220"></span>${id}</div>`,
   });
+
+// Attacked drone: white dashed square around the dot (styled in index.css).
+const victimIcon = L.divIcon({ className: "st-victim", iconSize: [26, 26], iconAnchor: [13, 13], html: "" });
 
 /** Split a trail into runs of the same label so each run gets its label's colour. */
 function trailRuns(trail: Report[]): { label: Label; points: [number, number][] }[] {
@@ -87,7 +89,7 @@ export function AirspaceMap({ layers, replay, aircraft, labels, highlightId, fit
   replay: Pick<Replay, "reports" | "routes">;
   aircraft: AircraftState[];
   labels?: Record<Label, string>;
-  /** Aircraft ID to ring in cyan (the Attack lab's victim). */
+  /** ID of the attacked drone, marked with a white dashed square. */
   highlightId?: string;
   /** "traffic": frame the reports and receivers; "bbox": the whole Dubai box (live aircraft). */
   fit?: "traffic" | "bbox";
@@ -171,16 +173,17 @@ export function AirspaceMap({ layers, replay, aircraft, labels, highlightId, fit
       </Pane>
 
       <Pane name="aircraft" style={{ zIndex: 420 }}>
-        {/* Cyan ring around the highlighted aircraft (and its second transmitter, if any). */}
+        {/* White dashed square on the attacked drone itself. The attacker's own
+            transmitter, when split out, has its hollow dashed dot instead. */}
         {aircraft
-          .filter((a) => a.id === highlightId)
+          .filter((a) => a.id === highlightId && a.transmitter === "aircraft")
           .map((a) => (
-            <CircleMarker
-              key={`${a.key}-ring`}
-              center={[a.current.lat!, a.current.lon!]}
-              radius={11}
-              pathOptions={{ color: ACCENT, weight: 1.5, opacity: 0.9, fill: false }}
+            <Marker
+              key={`${a.key}-victim`}
+              position={[a.current.lat!, a.current.lon!]}
+              icon={victimIcon}
               interactive={false}
+              keyboard={false}
             />
           ))}
         {aircraft.map((a) => {

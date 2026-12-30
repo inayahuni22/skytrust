@@ -14,13 +14,15 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { dataSource } from "../data";
-import type { MapLayers, Outcome, Replay, ReplayIndexEntry } from "../data/types";
+import type { CheckName, MapLayers, Outcome, Replay, ReplayIndexEntry, Report } from "../data/types";
 import { useAsync } from "../useAsync";
 import { EmptyState, InlineLegend, LabelBadge, Loaded, Notice } from "../components/ui";
 import { AirspaceMap } from "../components/AirspaceMap";
 import { Scrubber, type Lane, type Marker } from "../components/Scrubber";
 import { mmss, utc } from "../format";
+import { LABEL_HEX, labelCounts } from "../labels";
 import { subFromHash } from "../pages";
+import { reasonRow } from "../reasonRows";
 import {
   SPEEDS,
   buildTracks,
@@ -29,6 +31,7 @@ import {
   reportAt,
   snapshotAt,
   usePlayer,
+  useThrottled,
   type Track,
 } from "../playback";
 import { MISSED_HEX } from "../truth";
@@ -211,40 +214,129 @@ function SeekLink({ t, onSeek }: { t: number; onSeek: (t: number) => void }) {
 
 // ---------- the victim right now ----------
 
-function VictimNow({ replay, victimTracks, t, groundTruth }: {
+// Built to stay still during playback: every check that is ever flagged in this
+// scenario keeps its own row (dimmed while it isn't flagged), numbers sit in
+// fixed-width columns, the full-reason box has a fixed height, and the page
+// passes a `t` that moves at most once per second while playing.
+
+const VERDICT_TEXT: Record<string, string> = { O: "OK", U: "Unknown", S: "Suspicious" };
+const VERDICT_HEX: Record<string, string> = {
+  O: LABEL_HEX.trusted,
+  U: LABEL_HEX.unknown,
+  S: LABEL_HEX.suspicious,
+};
+
+function CheckRow({ check, verdict, reason }: { check: CheckName; verdict: string | null; reason?: string }) {
+  const row = verdict ? reasonRow(check, verdict, reason) : { phrase: "no report yet", value: "", note: "" };
+  const flagged = verdict === "S";
+  return (
+    <li className="grid h-9 grid-cols-[0.5rem_minmax(0,1fr)_9ch_13ch] items-center gap-x-2 font-mono text-[11px] leading-4 tabular-nums">
+      <span
+        className="h-2 w-2 rounded-full"
+        style={{ background: verdict ? VERDICT_HEX[verdict] : "var(--color-ink-700)" }}
+        role="img"
+        aria-label={verdict ? VERDICT_TEXT[verdict] : "no report"}
+      />
+      <span className={flagged ? "font-semibold text-ink-100" : "text-ink-300"}>{check}</span>
+      <span className="whitespace-nowrap text-right text-ink-100">{row.value}</span>
+      <span className="whitespace-nowrap text-right text-ink-300">{row.note}</span>
+      <span className={`col-span-3 col-start-2 truncate font-sans ${flagged ? "text-ink-300" : "text-ink-500"}`}>
+        {row.phrase}
+      </span>
+    </li>
+  );
+}
+
+function TrackNow({ track, checks, t, playing, groundTruth }: {
+  track: Track;
+  checks: CheckName[];
+  t: number;
+  playing: boolean;
+  groundTruth: boolean;
+}) {
+  const r = reportAt(track, t);
+  // The report being read: held while the pointer (or focus) is on this block.
+  const [held, setHeld] = useState<Report | null>(null);
+  const full = playing ? held : r;
+  // One row per check that flags this track at any point, in the engine's order.
+  const rows = useMemo(
+    () => checks.map((name, i) => ({ name, i })).filter(({ i }) => track.reports.some((x) => x.v[i] === "S")),
+    [checks, track],
+  );
+
+  return (
+    <li
+      className="py-3 outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+      tabIndex={0}
+      onMouseEnter={() => setHeld(r)}
+      onMouseLeave={() => setHeld(null)}
+      onFocus={() => setHeld(r)}
+      onBlur={() => setHeld(null)}
+    >
+      <div className="flex h-6 items-center justify-between gap-2">
+        {r ? <LabelBadge label={r.label} /> : <span className="text-xs text-ink-500">no report yet</span>}
+        <span className="truncate font-mono text-[11px] text-ink-500">
+          {track.transmitter === "attacker" ? "attacker transmitter (ground truth)" : track.callsign}
+        </span>
+      </div>
+      <div className="mt-1.5 h-4 truncate font-mono text-xs font-semibold text-ink-100">
+        {track.id}
+        {groundTruth && r?.truth && (
+          <span className="ml-2 font-normal text-ink-500">truth: {r.truth.replace("_", " ")}</span>
+        )}
+      </div>
+      {rows.length > 0 && (
+        <ul className="mt-2 space-y-1">
+          {rows.map(({ name, i }) => (
+            <CheckRow key={name} check={name} verdict={r ? r.v[i] : null} reason={r?.reasons?.[name]} />
+          ))}
+        </ul>
+      )}
+      {/* The Python reason, word for word. Fixed height, so it never moves what's below. */}
+      <div className="mt-2 h-36 overflow-y-auto rounded border border-ink-700 bg-ink-950/60 px-2 py-1.5 text-[11px] leading-4">
+        {full ? (
+          <>
+            <div className="font-mono text-ink-500">Full reason, report at {mmss(full.t)}</div>
+            <p className="mt-0.5 break-words text-ink-300">{full.combined ?? "No reason text for this report."}</p>
+          </>
+        ) : (
+          <span className="text-ink-500">{r || playing ? "Pause or hover here for the full reason." : "No report yet."}</span>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function VictimNow({ replay, victimTracks, t, playing, groundTruth }: {
   replay: Replay;
   victimTracks: Track[];
   t: number;
+  playing: boolean;
   groundTruth: boolean;
 }) {
   const a = replay.attack!;
   const phase = t < a.start ? `attack starts at ${mmss(a.start)}` : t <= a.end ? "attack running" : "attack over";
   return (
     <section>
-      <div className="mb-2.5 flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-ink-100">Attacked drone at {mmss(t)}</h2>
+      <div className="mb-2.5 flex items-center justify-between whitespace-nowrap">
+        <h2 className="text-sm font-semibold tabular-nums text-ink-100">Attacked drone at {mmss(t)}</h2>
         <span className="font-mono text-[11px] text-ink-500">{phase}</span>
       </div>
       <ul className="divide-y divide-ink-700 border-y border-ink-700">
-        {victimTracks.map((track) => {
-          const r = reportAt(track, t);
-          return (
-            <li key={track.key} className="py-3">
-              <div className="flex items-center justify-between gap-2">
-                {r ? <LabelBadge label={r.label} /> : <span className="text-xs text-ink-500">no report yet</span>}
-                <span className="font-mono text-[11px] text-ink-500">
-                  {track.transmitter === "attacker" ? "attacker transmitter (ground truth)" : track.callsign}
-                </span>
-              </div>
-              <div className="mt-1.5 font-mono text-xs font-semibold text-ink-100">
-                {track.id}
-                {groundTruth && r?.truth && <span className="ml-2 font-normal text-ink-500">truth: {r.truth.replace("_", " ")}</span>}
-              </div>
-              {r?.combined && <p className="mt-1 text-xs leading-relaxed text-ink-300">{r.combined}</p>}
-            </li>
-          );
-        })}
+        {victimTracks.map((track) => (
+          <TrackNow
+            key={track.key}
+            track={track}
+            checks={replay.checks}
+            t={t}
+            playing={playing}
+            groundTruth={groundTruth}
+          />
+        ))}
       </ul>
+      <p className="mt-1.5 text-[11px] text-ink-500">
+        One row per check that flags this ID at some point in the scenario. Updates once per second while playing.
+      </p>
     </section>
   );
 }
@@ -297,6 +389,8 @@ function ReplayView({ map, replay, entry, side, groundTruth, setGroundTruth }: {
   const twoTransmitters = useMemo(() => hasSecondTransmitter(replay), [replay]);
   const tracks = useMemo(() => buildTracks(replay, groundTruth), [replay, groundTruth]);
   const player = usePlayer(replay.duration_s);
+  const panelT = useThrottled(player.t, player.playing); // the text panel's slower clock
+  const totals = useMemo(() => labelCounts(replay.reports), [replay]);
   const aircraft = snapshotAt(tracks, player.t, TRAIL_S);
 
   const attack = replay.attack;
@@ -363,14 +457,14 @@ function ReplayView({ map, replay, entry, side, groundTruth, setGroundTruth }: {
         <div>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             {twoTransmitters ? <TruthToggle on={groundTruth} onChange={setGroundTruth} /> : <span />}
-            <InlineLegend />
+            <InlineLegend counts={totals} attacked={!!attack} />
           </div>
           <div className="h-[clamp(320px,52vh,560px)] overflow-hidden rounded-lg border border-ink-700">
             <AirspaceMap key={replay.id} layers={map} replay={replay} aircraft={aircraft} labels={map.labels} highlightId={attack?.victim} />
           </div>
           <p className="mt-1.5 text-[11px] text-ink-500">
-            {attack && "Cyan ring: the attacked drone. "}
-            Trails show the last {TRAIL_S} s.
+            {attack && "White dashed square: the attacked drone. "}
+            Trails show the last {TRAIL_S} s. Legend numbers count position reports in this scenario, all aircraft.
           </p>
           {twoTransmitters && attack && (
             <p className="mt-1 flex items-start gap-2 text-[11px] text-ink-300">
@@ -454,7 +548,7 @@ function ReplayView({ map, replay, entry, side, groundTruth, setGroundTruth }: {
       </section>
 
       <aside className="space-y-6">
-        {attack && <VictimNow replay={replay} victimTracks={victimTracks} t={player.t} groundTruth={groundTruth} />}
+        {attack && <VictimNow replay={replay} victimTracks={victimTracks} t={panelT} playing={player.playing} groundTruth={groundTruth} />}
         {side}
       </aside>
     </div>

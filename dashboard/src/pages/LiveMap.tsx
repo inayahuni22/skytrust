@@ -10,11 +10,12 @@
 import { useMemo, type ReactNode } from "react";
 
 import { dataSource } from "../data";
-import type { LiveFrame, MapLayers, Replay } from "../data/types";
+import type { Label, LiveFrame, MapLayers, Replay } from "../data/types";
 import { useAsync } from "../useAsync";
 import { ErrorState, InlineLegend, LabelBadge, Loaded, LoadingState, Notice } from "../components/ui";
 import { AirspaceMap } from "../components/AirspaceMap";
 import { mmss, utc } from "../format";
+import { labelCounts } from "../labels";
 import { buildTracks, snapshotAt, useLoopClock, type AircraftState } from "../playback";
 import { useLiveFeed } from "../live";
 
@@ -47,7 +48,14 @@ function PlayGlyph() {
   );
 }
 
-function MapColumn({ map, note, count, children }: { map: MapLayers; note: ReactNode; count: string; children: ReactNode }) {
+function MapColumn({ map, note, count, labelTotals, attacked, children }: {
+  map: MapLayers;
+  note: ReactNode;
+  count: string;
+  labelTotals: Record<Label, number>; // reports per label, for the legend
+  attacked?: boolean; // an attacked drone is marked on the map
+  children: ReactNode;
+}) {
   return (
     <section className="min-w-0">
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -58,7 +66,7 @@ function MapColumn({ map, note, count, children }: { map: MapLayers; note: React
           </svg>
           Dubai airspace
         </h2>
-        <InlineLegend />
+        <InlineLegend counts={labelTotals} attacked={attacked} />
       </div>
       <div className="h-[clamp(360px,62vh,640px)] overflow-hidden rounded-lg border border-ink-700">{children}</div>
       <div className="mt-2 flex flex-wrap justify-between gap-2 text-[11px] text-ink-500">
@@ -135,6 +143,7 @@ async function loadLoop(): Promise<{ map: MapLayers; clean: Replay }> {
 
 function ReplayLoopView({ map, clean }: { map: MapLayers; clean: Replay }) {
   const tracks = useMemo(() => buildTracks(clean), [clean]);
+  const totals = useMemo(() => labelCounts(clean.reports), [clean]);
   const t = useLoopClock(clean.duration_s);
   const aircraft = snapshotAt(tracks, t, TRAIL_S);
 
@@ -154,7 +163,8 @@ function ReplayLoopView({ map, clean }: { map: MapLayers; clean: Replay }) {
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
         <MapColumn
           map={map}
-          note={<>dashed lines are filed routes · trails show the last {TRAIL_S} s</>}
+          note={<>dashed lines are filed routes · trails show the last {TRAIL_S} s · legend counts reports in this replay</>}
+          labelTotals={totals}
           count={`${aircraft.length} tracked drones`}
         >
           <AirspaceMap layers={map} replay={clean} aircraft={aircraft} labels={map.labels} />
@@ -206,7 +216,7 @@ function AttackBanner({ attack, now }: { attack: NonNullable<LiveFrame["attack"]
     <div className="mb-4 rounded-md border border-accent/40 bg-accent/5 px-3 py-2 text-xs text-ink-300">
       <span className="font-mono uppercase tracking-wider text-accent">Injected attack</span>{" "}
       <span className="text-ink-100">{attack.type}</span> on <span className="font-mono text-ink-100">{attack.victim}</span>{" "}
-      (ringed in cyan) · {phase}. Set with SKYTRUST_ATTACK; parameters drawn from the injector's ranges, so it can
+      (white dashed square) · {phase}. Set with SKYTRUST_ATTACK; parameters drawn from the injector's ranges, so it can
       be missed.
       {twoTransmitters && (
         <> Two transmitters share one ID and live data has no ground truth, so the map draws them as one track.</>
@@ -225,6 +235,7 @@ function LiveFeedView({ map, getLive }: { map: MapLayers; getLive: (since: numbe
     [frame, reports],
   );
   const tracks = useMemo(() => buildTracks(buffer), [buffer]);
+  const totals = useMemo(() => labelCounts(reports), [reports]);
   // The server says who is still being heard (`active`); the page only filters by it.
   const aircraft = frame
     ? snapshotAt(tracks, frame.now, trailS, Infinity).filter((a) => frame.active.includes(a.id))
@@ -264,11 +275,16 @@ function LiveFeedView({ map, getLive }: { map: MapLayers; getLive: (since: numbe
           map={map}
           note={
             isAdsb ? (
-              <>polled every {frame.status?.poll_interval_s ?? 180} s · trails show the last {Math.round(trailS / 60)} min</>
+              <>polled every {frame.status?.poll_interval_s ?? 180} s · trails show the last {Math.round(trailS / 60)} min · legend counts reports in that time</>
             ) : (
-              <>dashed lines are filed routes · trails show the last {TRAIL_S} s</>
+              <>
+                dashed lines are filed routes · trails show the last {TRAIL_S} s · legend counts reports in the last{" "}
+                {Math.round(frame.history_s / 60)} min
+              </>
             )
           }
+          labelTotals={totals}
+          attacked={!!frame.attack}
           count={`${aircraft.length} tracked ${isAdsb ? "aircraft" : "drones"}`}
         >
           <AirspaceMap

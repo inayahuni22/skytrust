@@ -70,17 +70,43 @@ export function Legend({ labels }: { labels?: Record<Label, string> }) {
   );
 }
 
-/** One-line legend (coloured dot + text per label), for map headers. */
-export function InlineLegend() {
+/** The attacked-drone marker (white dashed square, as .st-victim on the map), for legends. */
+export function AttackedSwatch() {
+  // SVG, not a CSS border: at this size a dashed border renders almost solid.
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" className="shrink-0" aria-hidden>
+      <rect x="1" y="1" width="12" height="12" fill="none" stroke="#fff" strokeWidth="1.5" strokeDasharray="3 3" strokeDashoffset="1.5" />
+    </svg>
+  );
+}
+
+/**
+ * One-line legend for map headers: coloured dot, text and the number of reports
+ * with that label. Labels with no reports are dimmed. `attacked` adds the
+ * attacked-drone marker.
+ */
+export function InlineLegend({ counts, attacked = false }: { counts: Record<Label, number>; attacked?: boolean }) {
   const order: Label[] = ["trusted", "trusted_consistent", "unknown", "suspicious"];
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
       {order.map((l) => (
-        <span key={l} className="flex items-center gap-1.5" style={{ color: LABEL_HEX[l] }}>
+        <span
+          key={l}
+          className={`flex items-center gap-1.5 ${counts[l] === 0 ? "opacity-45" : ""}`}
+          style={{ color: LABEL_HEX[l] }}
+          title={counts[l] === 0 ? `No report here is ${LABEL_TEXT[l]}` : `${counts[l]} reports are ${LABEL_TEXT[l]}`}
+        >
           <span className="h-1.5 w-1.5 rounded-full" style={{ background: LABEL_HEX[l] }} />
           {LABEL_TEXT[l]}
+          <span className="font-mono tabular-nums">{counts[l].toLocaleString("en")}</span>
         </span>
       ))}
+      {attacked && (
+        <span className="flex items-center gap-1.5 text-ink-100">
+          <AttackedSwatch />
+          Attacked drone
+        </span>
+      )}
     </div>
   );
 }

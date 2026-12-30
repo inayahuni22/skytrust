@@ -93,7 +93,7 @@ Build order (one commit per step):
        Scenario in the URL (#/lab/<id>). Missed replays show "Not caught" + outcome.why. Clone/replay
        victims draw as two dots (real drone + second transmitter), split by the truth tag (display only).
        Label colours: Trusted green, Trusted (consistent) teal, Unknown amber, Suspicious red.
-6. [done] Alerts: episode list with severity (high filled red, medium red outline; filter); detail =
+6. [done] Alerts: episode list with severity (HIGH solid white, MEDIUM grey outline: red is only for Suspicious; filter); detail =
        8-check verdict table for one report (onset by default, pick any on the timeline) + checks x time
        timeline with a ground-truth band (violet injected, grey real aircraft, blue real track after attack).
        URL #/alerts/<replay>:<n>. Also: Attack lab "Ground truth" toggle (on by default) for the two-dot
@@ -120,6 +120,9 @@ Build order (one commit per step):
        ink, never amber/red); useAsync gains retry(); ErrorBoundary per page (keyed by page); unknown #/lab/<id> and
        #/alerts/<id> links say so; malformed hash no longer throws; index.html first-paint + noscript.
        Root README.md for recruiters/reviewers (demo link + screenshot are TODO placeholders).
+Tester fixes (2026-12-30, display only): legends count reports per label and dim zeros; attacked drone = white
+       dashed square (not cyan, which read as teal); Attack lab panel has one fixed row per ever-flagged check
+       (src/reasonRows.ts copies numbers out of the Python reason), 1 Hz while playing, full reason on hover/pause.
 
 ## Environment
 Windows, PowerShell, VS Code, Python venv in .venv.

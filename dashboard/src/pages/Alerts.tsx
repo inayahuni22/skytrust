@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 import { dataSource } from "../data";
-import type { CheckName, Episode, Replay, ReplayIndexEntry, Report } from "../data/types";
+import type { CheckName, Episode, Replay, ReplayIndexEntry, Report, ReportTruth } from "../data/types";
 import { useAsync } from "../useAsync";
 import { EmptyState, LabelBadge, Loaded, PageHeader, PostHocBadge } from "../components/ui";
 import { LABEL_HEX, LABEL_TEXT } from "../labels";
@@ -68,15 +68,18 @@ function useSelected(items: AlertItem[]): [string, (key: string) => void, string
 
 // ---------- small badges ----------
 
-/** Both severities are Suspicious (red); high is filled, medium is an outline. */
+/**
+ * Severity is strength of evidence, not a label, so it is neutral: HIGH is solid
+ * white, MEDIUM a grey outline. Red is left to the Suspicious label itself.
+ */
 function SeverityBadge({ severity }: { severity: Episode["severity"] }) {
   const cls =
     severity === "high"
-      ? "border-suspicious bg-suspicious/85 text-ink-950"
-      : "border-suspicious/70 bg-transparent text-suspicious";
+      ? "border-ink-100 bg-ink-100 text-ink-950"
+      : "border-ink-300/60 bg-transparent text-ink-300";
   return (
-    <span className={`inline-block w-14 shrink-0 rounded border py-0.5 text-center font-mono text-[10px] font-semibold uppercase tracking-wider ${cls}`}>
-      {severity}
+    <span className={`inline-block w-16 shrink-0 rounded border py-0.5 text-center font-mono text-[10px] font-semibold tracking-wider ${cls}`}>
+      {severity === "high" ? "HIGH" : "MEDIUM"}
     </span>
   );
 }
@@ -101,6 +104,26 @@ const VERDICT: Record<string, { text: string; hex: string }> = {
   U: { text: "Unknown", hex: LABEL_HEX.unknown },
   S: { text: "Suspicious", hex: LABEL_HEX.suspicious },
 };
+
+/** What the two severities mean (the rule itself is serialize.severity in Python). */
+function SeverityNote() {
+  return (
+    <div className="mb-3 space-y-1.5 rounded-md border border-ink-700 bg-ink-900/90 px-3 py-2 text-[11px] leading-relaxed text-ink-300">
+      <p>
+        <span className="font-semibold text-ink-100">Severity is strength of evidence.</span> Both levels are{" "}
+        <span className="text-suspicious">{LABEL_TEXT.suspicious}</span>.
+      </p>
+      <div className="flex items-start gap-2">
+        <SeverityBadge severity="high" />
+        <span>an independent source (signal strength or network) flagged it, or two or more checks agree</span>
+      </div>
+      <div className="flex items-start gap-2">
+        <SeverityBadge severity="medium" />
+        <span>one self-consistency check alone</span>
+      </div>
+    </div>
+  );
+}
 
 // ---------- episode list ----------
 
@@ -135,6 +158,7 @@ function EpisodeList({ items, selected, onSelect }: {
           ))}
         </div>
       </div>
+      <SeverityNote />
       <ul className="space-y-1.5">
         {shown.map((a) => {
           const e = a.episode;
@@ -156,7 +180,10 @@ function EpisodeList({ items, selected, onSelect }: {
                     <TruthTag truth={e.truth} />
                   </span>
                 </div>
-                <div className="mt-1 truncate text-xs text-ink-300">{a.entry.title}</div>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <LabelBadge label="suspicious" />
+                  <span className="truncate text-xs text-ink-300">{a.entry.title}</span>
+                </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 font-mono text-[10px] text-ink-500">
                   <span>
                     {mmss(e.start)}–{mmss(e.end)}
@@ -238,6 +265,12 @@ function EpisodeTimeline({ replay, episode, reports, checks, picked, onPick }: {
   const attackEnd = replay.attack && replay.attack.victim === episode.id ? replay.attack.end : null;
   const cur = reports[picked];
 
+  // Legend tallies for this window: reports per truth tag, check verdicts per letter.
+  const truthCount = (k: ReportTruth) => reports.filter((r) => r.truth === k).length;
+  const verdictCount = (letter: string) =>
+    reports.reduce((n, r) => n + [...r.v].filter((x) => x === letter).length, 0);
+  const dim = (n: number) => `flex items-center gap-1.5 ${n === 0 ? "opacity-45" : ""}`;
+
   return (
     <div className="select-none">
       <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-2">
@@ -316,16 +349,16 @@ function EpisodeTimeline({ replay, episode, reports, checks, picked, onPick }: {
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-ink-300">
         <span className="text-ink-500">Ground truth:</span>
         {(["injected", "honest", "after_attack"] as const).map((k) => (
-          <span key={k} className="flex items-center gap-1.5">
+          <span key={k} className={dim(truthCount(k))}>
             <span className="h-2 w-3 rounded-sm" style={{ background: TRUTH_HEX[k] }} />
-            {TRUTH_TEXT[k]}
+            {TRUTH_TEXT[k]} <span className="font-mono">{truthCount(k)}</span>
           </span>
         ))}
         <span className="text-ink-500">Checks:</span>
         {Object.entries(VERDICT).map(([k, v]) => (
-          <span key={k} className="flex items-center gap-1.5">
+          <span key={k} className={dim(verdictCount(k))}>
             <span className="h-2 w-3 rounded-sm" style={{ background: v.hex }} />
-            {v.text}
+            {v.text} <span className="font-mono">{verdictCount(k)}</span>
           </span>
         ))}
       </div>
@@ -429,6 +462,7 @@ function EpisodeDetail({ item }: { item: AlertItem }) {
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <SeverityBadge severity={e.severity} />
+          <LabelBadge label="suspicious" />
           <h2 className="font-mono text-base font-semibold text-ink-100">{e.id}</h2>
           <span className="text-sm text-ink-300">{entry.title}</span>
           <TruthTag truth={e.truth} />
@@ -522,13 +556,6 @@ function AlertsView({ items }: { items: AlertItem[] }) {
       <aside className="space-y-4">
         <EpisodeList items={items} selected={selected} onSelect={select} />
         <div className="space-y-1.5 border-t border-ink-700 pt-3 text-[11px] text-ink-300">
-          <p>
-            <SeverityBadge severity="high" /> <span className="ml-1">an independent source (signal strength or
-            network) flagged it, or two or more checks agree</span>
-          </p>
-          <p>
-            <SeverityBadge severity="medium" /> <span className="ml-1">one self-consistency check alone</span>
-          </p>
           <p className="text-ink-500">
             {items.length} episodes from {replays} replays. Unknown is never an alert. Episode truth tags come from the
             evaluation, not from SkyTrust.

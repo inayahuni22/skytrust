@@ -4,7 +4,7 @@
 // report the Python check engine already labelled. Between reports an aircraft
 // stays at its last reported position (no interpolation, so no invented points).
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Label, Replay, Report } from "./data/types";
 
 /**
@@ -174,6 +174,25 @@ export function usePlayer(durationS: number, initialSpeed: Speed = 4, tickMs = 1
   }, [playing, t, durationS]);
 
   return { t, playing, speed, setSpeed, seek, toggle };
+}
+
+/**
+ * `value`, updated at most once per `everyMs` while `active`; exact when not.
+ * Keeps the Attack lab's text panel readable while the map plays smoothly.
+ */
+export function useThrottled<T>(value: T, active: boolean, everyMs = 1000): T {
+  const latest = useRef(value);
+  const [held, setHeld] = useState(value);
+  useEffect(() => {
+    latest.current = value;
+    if (!active) setHeld(value); // so playing resumes from what was on screen
+  }, [value, active]);
+  useEffect(() => {
+    if (!active) return;
+    const id = window.setInterval(() => setHeld(latest.current), everyMs);
+    return () => window.clearInterval(id);
+  }, [active, everyMs]);
+  return active ? held : value;
 }
 
 /**

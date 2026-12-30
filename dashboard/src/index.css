@@ -71,6 +71,11 @@ body {
 /* divIcon wrappers: no default white box */
 .st-map-glyph { background: none; border: none; white-space: nowrap; }
 
+/* Attacked drone: a white dashed square on the map (legends: AttackedSwatch). White and
+   square on purpose, so it can't be read as one of the label colours. */
+.st-victim { box-sizing: border-box; border: 2px dashed #fff; }
+.st-map .st-victim { filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
+
 .st-tooltip.leaflet-tooltip {
   background: var(--color-ink-900);
   border: 1px solid var(--color-ink-700);

@@ -1,7 +1,7 @@
 // Display styling for labels the Python combiner already decided.
 // Text comes from map.json; this file only maps each label to a colour.
 
-import type { Label } from "./data/types";
+import type { Label, Report } from "./data/types";
 
 export const LABEL_STYLE: Record<Label, { dot: string; text: string; ring: string }> = {
   trusted: { dot: "bg-trusted", text: "text-trusted", ring: "ring-trusted/30" },
@@ -17,6 +17,13 @@ export const LABEL_HEX: Record<Label, string> = {
   unknown: "#f59e0b",
   suspicious: "#f43f5e",
 };
+
+/** How many reports carry each label (a plain tally of labels Python already set). */
+export function labelCounts(reports: Report[]): Record<Label, number> {
+  const n: Record<Label, number> = { trusted: 0, trusted_consistent: 0, unknown: 0, suspicious: 0 };
+  for (const r of reports) n[r.label] += 1;
+  return n;
+}
 
 /** Fallback text if map.json hasn't loaded yet. */
 export const LABEL_TEXT: Record<Label, string> = {
