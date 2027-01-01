@@ -1,11 +1,11 @@
 // Results tables: type x check, predicted vs actual, every missed event, and
 // the false-alarm panel. All values come straight from results.json.
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 
 import type { CheckName, ReplayIndexEntry, Results, TypeRow } from "../../data/types";
 import { NoteBadge, PostHocBadge } from "../../components/ui";
-import { CAUGHT_HEX, SUSPICIOUS_RGB, posthocOnlyTypes } from "./shared";
+import { CAUGHT_HEX, MISSED_FILL, SUSPICIOUS_RGB, posthocOnlyTypes } from "./shared";
 
 const th = "py-2 pr-3 font-normal";
 const checkTitle = (c: CheckName) => c.replace("_", " ");
@@ -165,62 +165,104 @@ export function PredictionTable({ res }: { res: Results }) {
 }
 
 // ---------- misses ----------
+// One collapsed summary row per attack type; expanding it lists every event.
 
-export function MissesTable({ res, replays }: { res: Results; replays: ReplayIndexEntry[] }) {
-  const order = res.headline.types.map((t) => t.type);
-  const names = new Map(res.headline.types.map((t) => [t.type, t.name]));
-  const rows = [...res.misses.events].sort(
-    (a, b) => order.indexOf(a.type) - order.indexOf(b.type) || (a.size_m ?? 0) - (b.size_m ?? 0),
-  );
-  const replayFor = (run: string, attackId: string) =>
-    replays.find((r) => r.run === run && r.attack_id === attackId);
+type Miss = Results["misses"]["events"][number];
 
-  // Print a reason once per run of identical reasons (rowSpan), not 13 times.
-  const span = rows.map((r, i) => {
-    if (i > 0 && rows[i - 1].why === r.why && rows[i - 1].type === r.type) return 0;
-    let n = 1;
-    while (i + n < rows.length && rows[i + n].why === r.why && rows[i + n].type === r.type) n++;
-    return n;
-  });
+/** "28–180 m", "82 s" when all equal, null when nothing was recorded (replays have no size). */
+function rangeText(values: number[], unit: string): string | null {
+  if (values.length === 0) return null;
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  return lo === hi ? `${lo} ${unit}` : `${lo}–${hi} ${unit}`;
+}
 
-  if (rows.length === 0) {
-    return <p className="text-sm text-ink-300">No missed events: every headline attack was caught.</p>;
+const sizesOf = (rows: Miss[]) => rows.flatMap((m) => (m.size_m === null ? [] : [m.size_m]));
+
+/** The network tolerance as the Python reasons state it, "network tolerance (190 m)".
+ *  Read from results.json so no threshold is typed into the frontend; null = no bars. */
+function networkTolerance(rows: Miss[]): number | null {
+  for (const m of rows) {
+    const hit = /network tolerance \((\d+(?:\.\d+)?) m\)/.exec(m.why);
+    if (hit) return Number(hit[1]);
   }
+  return null;
+}
 
+/** The type's reasons as one sentence; counts are added only when they differ. */
+function reasonSentence(rows: Miss[]): string {
+  const counts = new Map<string, number>();
+  for (const m of rows) counts.set(m.why, (counts.get(m.why) ?? 0) + 1);
+  const text =
+    counts.size === 1 ? rows[0].why : [...counts].map(([why, n]) => `${n} ${why}`).join("; ");
+  return `${text[0].toUpperCase()}${text.slice(1)}.`;
+}
+
+/** 0..max track: band = range of missed sizes, dot = one event, white line = tolerance. */
+function SizeBar({ sizes, tolerance, max }: { sizes: number[]; tolerance: number; max: number }) {
+  const pct = (n: number) => `${(n / max) * 100}%`;
+  const lo = Math.min(...sizes);
+  const hi = Math.max(...sizes);
+  const label = `Missed sizes ${rangeText(sizes, "m")}; network tolerance ${tolerance} m`;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[720px] text-left font-mono text-xs">
+    <span role="img" aria-label={label} title={label} className="relative block h-4 w-full">
+      <span className="absolute inset-x-0 top-1/2 h-px bg-ink-700" />
+      <span
+        className="absolute top-1/2 h-2 -translate-y-1/2 rounded-sm"
+        style={{ left: pct(lo), width: pct(hi - lo), background: MISSED_FILL, opacity: 0.45 }}
+      />
+      {sizes.map((n, i) => (
+        <span
+          key={i}
+          className="absolute top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-missed"
+          style={{ left: pct(n) }}
+        />
+      ))}
+      <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-ink-100" style={{ left: pct(tolerance) }} />
+    </span>
+  );
+}
+
+/** Every missed event of one type: sans for text, mono for event IDs and numbers. */
+function MissEvents({ rows, replays }: { rows: Miss[]; replays: ReplayIndexEntry[] }) {
+  const cell = "py-2.5 pr-4 align-top";
+  const num = `${cell} whitespace-nowrap text-right font-mono`;
+  return (
+    <div className="overflow-x-auto pb-3 sm:pl-6">
+      <table className="w-full min-w-[540px] text-left text-xs text-ink-300">
         <thead className="text-ink-500">
-          <tr className="border-b border-ink-700">
-            <th className={th}>Type</th>
-            <th className={th}>Event</th>
-            <th className={th}>Variant</th>
-            <th className={`${th} text-right`}>Size</th>
-            <th className={`${th} text-right`}>Length</th>
+          <tr>
+            <th className="py-2 pr-4 font-normal">Event</th>
+            <th className="py-2 pr-4 font-normal">Variant</th>
+            <th className="py-2 pr-4 text-right font-normal">Size</th>
+            <th className="py-2 pr-4 text-right font-normal">Length</th>
             <th className="py-2 font-normal">Why no check could see it</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((m, i) => {
-            const replay = replayFor(m.run, m.attack_id);
+            const replay = replays.find((r) => r.run === m.run && r.attack_id === m.attack_id);
+            // Print a reason once per stretch of identical reasons (rowSpan), not 13 times.
+            const repeated = i > 0 && rows[i - 1].why === m.why;
+            let span = 1;
+            while (rows[i + span]?.why === m.why) span++;
             return (
-              <tr key={`${m.run}-${m.attack_id}`} className={`text-ink-300 ${i === 0 || rows[i - 1].type !== m.type ? "border-t border-ink-700" : ""}`}>
-                <td className="py-1.5 pr-3 align-top font-sans text-sm text-ink-100">
-                  {(i === 0 || rows[i - 1].type !== m.type) && (names.get(m.type) ?? m.type)}
-                </td>
-                <td className="whitespace-nowrap py-1.5 pr-3">
-                  s{m.seed} {m.attack_id}
+              <tr key={`${m.run}-${m.attack_id}`} className="border-t border-ink-700/40">
+                <td className={`${cell} whitespace-nowrap`}>
+                  <span className="font-mono text-ink-100">
+                    s{m.seed} {m.attack_id}
+                  </span>
                   {replay && (
                     <a href={`#/lab/${encodeURIComponent(replay.id)}`} className="ml-2 text-accent hover:underline">
                       replay
                     </a>
                   )}
                 </td>
-                <td className="whitespace-nowrap py-1.5 pr-3">{m.variant}</td>
-                <td className="whitespace-nowrap py-1.5 pr-3 text-right">{m.size_m === null ? "–" : `${m.size_m} m`}</td>
-                <td className="whitespace-nowrap py-1.5 pr-3 text-right">{m.duration_s} s</td>
-                {span[i] > 0 && (
-                  <td rowSpan={span[i]} className="py-1.5 align-top font-sans text-xs leading-relaxed text-ink-300">
+                <td className={`${cell} whitespace-nowrap`}>{m.variant}</td>
+                <td className={num}>{m.size_m === null ? "–" : `${m.size_m} m`}</td>
+                <td className={num}>{m.duration_s} s</td>
+                {!repeated && (
+                  <td rowSpan={span} className="py-2.5 align-top leading-relaxed">
                     {m.why}
                   </td>
                 )}
@@ -229,9 +271,121 @@ export function MissesTable({ res, replays }: { res: Results; replays: ReplayInd
           })}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+// Summary columns from sm up; on a phone the cells wrap under the type name.
+const missCols = "sm:grid sm:grid-cols-[minmax(0,1fr)_3.5rem_5.5rem_5.5rem_8rem] sm:items-center sm:gap-x-3";
+
+function MissGroup({ name, rows, replays, tolerance, max }: {
+  name: string;
+  rows: Miss[];
+  replays: ReplayIndexEntry[];
+  tolerance: number | null;
+  max: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const sizes = sizesOf(rows);
+  const num = "whitespace-nowrap font-mono text-xs text-ink-100 sm:text-right";
+  const phoneLabel = "font-sans text-ink-500 sm:hidden";
+  return (
+    <li className="border-b border-ink-700/50">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen(!open)}
+        className="block w-full cursor-pointer rounded py-3 text-left hover:bg-ink-850 focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        <span className={`flex flex-wrap items-center gap-x-4 gap-y-1.5 ${missCols}`}>
+          <span className="flex w-full items-start gap-2 text-sm text-ink-100">
+            <svg
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+              className={`mt-0.5 h-4 w-4 shrink-0 text-ink-300 transition-transform ${open ? "rotate-90" : ""}`}
+            >
+              <path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+            {name}
+          </span>
+          <span className={num}>
+            <span className={phoneLabel}>Missed </span>
+            {rows.length}
+          </span>
+          <span className={num}>
+            <span className={phoneLabel}>Size </span>
+            {rangeText(sizes, "m") ?? "–"}
+          </span>
+          <span className={num}>
+            <span className={phoneLabel}>Length </span>
+            {rangeText(rows.map((m) => m.duration_s), "s")}
+          </span>
+          <span className="block w-full">
+            {sizes.length > 0 && tolerance !== null ? (
+              <SizeBar sizes={sizes} tolerance={tolerance} max={max} />
+            ) : (
+              <span className="text-[11px] text-ink-300">No size to compare</span>
+            )}
+          </span>
+        </span>
+        <span className="mt-1.5 block text-xs leading-relaxed text-ink-300 sm:pl-6">{reasonSentence(rows)}</span>
+      </button>
+      <div id={panelId} hidden={!open}>
+        {open && <MissEvents rows={rows} replays={replays} />}
+      </div>
+    </li>
+  );
+}
+
+export function MissesTable({ res, replays }: { res: Results; replays: ReplayIndexEntry[] }) {
+  const all = res.misses.events;
+  if (all.length === 0) {
+    return <p className="text-sm text-ink-300">No missed events: every headline attack was caught.</p>;
+  }
+
+  // Headline order; a type the headline doesn't list still gets a row, so no event can vanish.
+  const names = new Map(res.headline.types.map((t) => [t.type, t.name]));
+  const types = [...new Set([...names.keys(), ...all.map((m) => m.type)])];
+  const groups = types
+    .map((type) => ({
+      type,
+      rows: all.filter((m) => m.type === type).sort((a, b) => (a.size_m ?? 0) - (b.size_m ?? 0)),
+    }))
+    .filter((g) => g.rows.length > 0);
+
+  // One scale for every bar, so rows compare; a little room right of the tolerance line.
+  const tolerance = networkTolerance(all);
+  const max = Math.max(tolerance ?? 0, ...sizesOf(all)) * 1.1;
+
+  return (
+    <div>
+      <div className={`hidden border-b border-ink-700 pb-2 text-xs text-ink-500 ${missCols}`}>
+        <span className="pl-6">Type</span>
+        <span className="text-right">Missed</span>
+        <span className="text-right">Size</span>
+        <span className="text-right">Length</span>
+        <span>{tolerance !== null && `Size vs ${tolerance} m`}</span>
+      </div>
+      <ul>
+        {groups.map((g) => (
+          <MissGroup
+            key={g.type}
+            name={names.get(g.type) ?? g.type}
+            rows={g.rows}
+            replays={replays}
+            tolerance={tolerance}
+            max={max}
+          />
+        ))}
+      </ul>
       <p className="mt-2 text-[11px] text-ink-500">
-        {rows.length} of {res.headline.events.length} headline events, strict count. Size is the final offset (drift,
-        position only) or the drag (GPS spoof). Reasons from {res.misses.source_why}.
+        {all.length} of {res.headline.events.length} headline events, strict count. Click a type to list its events.
+        Size is the final offset (drift, position only) or the drag (GPS spoof).
+        {tolerance !== null &&
+          ` Bars: each dot is one missed event, the white line is the network check's ${tolerance} m tolerance.`}{" "}
+        Reasons from {res.misses.source_why}.
       </p>
     </div>
   );

@@ -4,7 +4,7 @@
 //   - detection delay dot strips with the predicted delay band;
 //   - predicted vs actual (caught ranges and delays);
 //   - type x check table;
-//   - every missed event with the reason no check could see it;
+//   - missed events, one expandable row per type, with the reason no check could see them;
 //   - false alarms, post-hoc runs badged.
 // Headline numbers come from seeds frozen before any attack run; anything added
 // after them (the same-timestamp rule, replay_sametime) is marked post-hoc and
@@ -73,7 +73,7 @@ export function Results() {
               </Panel>
 
               <div className="grid gap-4 xl:grid-cols-[3fr_2fr]">
-                <Panel title={`Missed events (${res.misses.events.length})`}>
+                <Panel title={`Missed events (${res.misses.events.length})`} className="min-w-0">
                   <MissesTable res={res} replays={replays} />
                 </Panel>
                 <Panel title="False alarms">
