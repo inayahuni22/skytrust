@@ -3,7 +3,7 @@
 
 import { Fragment, useId, useState, type ReactNode } from "react";
 
-import type { CheckName, ReplayIndexEntry, Results, TypeRow } from "../../data/types";
+import type { CheckName, ReplayIndexEntry, Results, Tolerance, TypeRow } from "../../data/types";
 import { NoteBadge, PostHocBadge } from "../../components/ui";
 import { CAUGHT_HEX, MISSED_FILL, SUSPICIOUS_RGB, posthocOnlyTypes } from "./shared";
 
@@ -179,16 +179,6 @@ function rangeText(values: number[], unit: string): string | null {
 
 const sizesOf = (rows: Miss[]) => rows.flatMap((m) => (m.size_m === null ? [] : [m.size_m]));
 
-/** The network tolerance as the Python reasons state it, "network tolerance (190 m)".
- *  Read from results.json so no threshold is typed into the frontend; null = no bars. */
-function networkTolerance(rows: Miss[]): number | null {
-  for (const m of rows) {
-    const hit = /network tolerance \((\d+(?:\.\d+)?) m\)/.exec(m.why);
-    if (hit) return Number(hit[1]);
-  }
-  return null;
-}
-
 /** The type's reasons as one sentence; counts are added only when they differ. */
 function reasonSentence(rows: Miss[]): string {
   const counts = new Map<string, number>();
@@ -199,11 +189,11 @@ function reasonSentence(rows: Miss[]): string {
 }
 
 /** 0..max track: band = range of missed sizes, dot = one event, white line = tolerance. */
-function SizeBar({ sizes, tolerance, max }: { sizes: number[]; tolerance: number; max: number }) {
+function SizeBar({ sizes, tolerance, max }: { sizes: number[]; tolerance: Tolerance; max: number }) {
   const pct = (n: number) => `${(n / max) * 100}%`;
   const lo = Math.min(...sizes);
   const hi = Math.max(...sizes);
-  const label = `Missed sizes ${rangeText(sizes, "m")}; network tolerance ${tolerance} m`;
+  const label = `Missed sizes ${rangeText(sizes, "m")}; ${checkTitle(tolerance.check)} tolerance ${tolerance.m} m`;
   return (
     <span role="img" aria-label={label} title={label} className="relative block h-4 w-full">
       <span className="absolute inset-x-0 top-1/2 h-px bg-ink-700" />
@@ -218,7 +208,7 @@ function SizeBar({ sizes, tolerance, max }: { sizes: number[]; tolerance: number
           style={{ left: pct(n) }}
         />
       ))}
-      <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-ink-100" style={{ left: pct(tolerance) }} />
+      <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-ink-100" style={{ left: pct(tolerance.m) }} />
     </span>
   );
 }
@@ -282,7 +272,7 @@ function MissGroup({ name, rows, replays, tolerance, max }: {
   name: string;
   rows: Miss[];
   replays: ReplayIndexEntry[];
-  tolerance: number | null;
+  tolerance: Tolerance | null;
   max: number;
 }) {
   const [open, setOpen] = useState(false);
@@ -346,18 +336,21 @@ export function MissesTable({ res, replays }: { res: Results; replays: ReplayInd
   }
 
   // Headline order; a type the headline doesn't list still gets a row, so no event can vanish.
-  const names = new Map(res.headline.types.map((t) => [t.type, t.name]));
-  const types = [...new Set([...names.keys(), ...all.map((m) => m.type)])];
+  const info = new Map(res.headline.types.map((t) => [t.type, t]));
+  const types = [...new Set([...info.keys(), ...all.map((m) => m.type)])];
   const groups = types
     .map((type) => ({
       type,
+      name: info.get(type)?.name ?? type,
+      tolerance: info.get(type)?.tolerance ?? null,
       rows: all.filter((m) => m.type === type).sort((a, b) => (a.size_m ?? 0) - (b.size_m ?? 0)),
     }))
     .filter((g) => g.rows.length > 0);
 
   // One scale for every bar, so rows compare; a little room right of the tolerance line.
-  const tolerance = networkTolerance(all);
-  const max = Math.max(tolerance ?? 0, ...sizesOf(all)) * 1.1;
+  const tolerances = groups.flatMap((g) => (g.tolerance ? [g.tolerance] : []));
+  const max = Math.max(...tolerances.map((t) => t.m), ...sizesOf(all)) * 1.1;
+  const toleranceText = [...new Set(tolerances.map((t) => `${checkTitle(t.check)} check, ${t.m} m`))].join("; ");
 
   return (
     <div>
@@ -366,16 +359,16 @@ export function MissesTable({ res, replays }: { res: Results; replays: ReplayInd
         <span className="text-right">Missed</span>
         <span className="text-right">Size</span>
         <span className="text-right">Length</span>
-        <span>{tolerance !== null && `Size vs ${tolerance} m`}</span>
+        <span>{toleranceText && "Size vs tolerance"}</span>
       </div>
       <ul>
         {groups.map((g) => (
           <MissGroup
             key={g.type}
-            name={names.get(g.type) ?? g.type}
+            name={g.name}
             rows={g.rows}
             replays={replays}
-            tolerance={tolerance}
+            tolerance={g.tolerance}
             max={max}
           />
         ))}
@@ -383,8 +376,8 @@ export function MissesTable({ res, replays }: { res: Results; replays: ReplayInd
       <p className="mt-2 text-[11px] text-ink-500">
         {all.length} of {res.headline.events.length} headline events, strict count. Click a type to list its events.
         Size is the final offset (drift, position only) or the drag (GPS spoof).
-        {tolerance !== null &&
-          ` Bars: each dot is one missed event, the white line is the network check's ${tolerance} m tolerance.`}{" "}
+        {toleranceText &&
+          ` Bars: each dot is one missed event, the white line is the tolerance (${toleranceText}).`}{" "}
         Reasons from {res.misses.source_why}.
       </p>
     </div>

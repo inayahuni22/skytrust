@@ -124,7 +124,7 @@ Tester fixes (2026-12-30, display only): legends count reports per label and dim
        dashed square (not cyan, which read as teal); Attack lab panel has one fixed row per ever-flagged check
        (src/reasonRows.ts copies numbers out of the Python reason), 1 Hz while playing, full reason on hover/pause.
        Results "Missed events" = one collapsed row per type (ranges, reason, size-vs-tolerance bar), events on expand;
-       the 190 m tolerance is read from the reason text in results.json, not typed into the frontend.
+       the bar reads each type's "tolerance" from results.json, exported from network.TOLERANCE_M (frozen), never typed in.
 
 ## Environment
 Windows, PowerShell, VS Code, Python venv in .venv.

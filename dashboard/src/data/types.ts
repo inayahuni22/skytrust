@@ -133,6 +133,12 @@ export interface Replay {
 
 export type PerCheck = Record<CheckName, number>;
 
+/** What an attack's size is compared with: a check's frozen tolerance, in metres. */
+export interface Tolerance {
+  check: CheckName;
+  m: number;
+}
+
 export interface TypeRow {
   type: string;
   name: string;
@@ -142,6 +148,7 @@ export interface TypeRow {
   delay_median_s: number | null;
   delay_max_s: number | null;
   per_check: PerCheck;
+  tolerance: Tolerance | null; // null: no size tolerance applies (clone, replay)
   predicted?: { caught: number[]; delay: string };
   prediction_held?: boolean;
   caught_rule_off?: number;

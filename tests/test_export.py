@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from skytrust.checks.network import TOLERANCE_M
+
 DATA = Path(__file__).resolve().parent.parent / "dashboard" / "public" / "data"
 
 
@@ -40,6 +42,17 @@ def test_every_miss_is_listed_with_a_reason(results):
     listed = results["misses"]["events"]
     assert {(m["run"], m["attack_id"]) for m in listed} == {(e["run"], e["attack_id"]) for e in missed}
     assert all(m["why"] for m in listed)
+
+
+def test_size_tolerance_is_the_frozen_network_constant(results):
+    network = {"check": "network", "m": TOLERANCE_M}
+    for part in (results["headline"], results["posthoc"]):
+        for t in part["types"]:
+            no_size = t["type"] in ("clone", "replay", "replay_sametime")
+            assert t["tolerance"] == (None if no_size else network), t["type"]
+    # the GPS-spoof reason is prose that quotes the same number
+    why = next(m["why"] for m in results["misses"]["events"] if m["type"] == "gps_spoof")
+    assert f"({TOLERANCE_M:.0f} m)" in why
 
 
 def test_posthoc_is_kept_separate(results):

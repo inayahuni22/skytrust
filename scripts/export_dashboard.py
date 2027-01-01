@@ -44,6 +44,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from skytrust.checks.network import TOLERANCE_M as NETWORK_TOLERANCE_M  # noqa: E402
 from skytrust.checks.route import load_routes  # noqa: E402
 from skytrust.combiner import DISPLAY, Combiner  # noqa: E402
 from skytrust.serialize import (  # noqa: E402
@@ -61,6 +62,15 @@ TYPE_NAMES = {
     "position_only": "Slow drift, position only", "clone": "Cloned ID (second transmitter)",
     "replay": "Replay (old or re-stamped)", "gps_spoof": "In-flight GPS spoof",
     "replay_sametime": "Replay with a live timestamp",
+}
+
+# The tolerance an attack's size (offset or drag, in metres) is compared with on the
+# Results page. The value is the check's own frozen constant, never typed in here.
+# clone / replay: no size tolerance applies (they are caught by ID and time, not offset).
+NETWORK_TOLERANCE = {"check": "network", "m": NETWORK_TOLERANCE_M}
+SIZE_TOLERANCE = {
+    "jump": NETWORK_TOLERANCE, "drift": NETWORK_TOLERANCE, "position_only": NETWORK_TOLERANCE,
+    "gps_spoof": NETWORK_TOLERANCE, "clone": None, "replay": None, "replay_sametime": None,
 }
 
 # --- typed in from NOTES.md ---------------------------------------------------------
@@ -171,6 +181,7 @@ def type_rows(ev, types):
             "delay_median_s": _r(caught.delay_strict_s.median()),
             "delay_max_s": _r(caught.delay_strict_s.max()),
             "per_check": {c: int(d[f"strict_{c}"].sum()) for c in CHECKS},
+            "tolerance": SIZE_TOLERANCE[t],
         })
     return rows
 
